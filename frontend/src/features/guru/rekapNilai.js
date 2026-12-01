@@ -1,5 +1,5 @@
 // frontend/src/features/guru/rekapNilai.js
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import * as guruApi from '../../api/guru';
 import Button from '../../components/Button';
 import Table from '../../components/Table';
@@ -11,6 +11,34 @@ import StatusMessage from '../../components/StatusMessage';
 import EmptyState from '../../components/EmptyState';
 import { useToast } from '../../context/ToastContext';
 import { runCTTAnalysis, exportCTTAnalysisToExcel } from '../../utils/ctt';
+
+const safeReadStorage = (key) => {
+  if (!key || typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(key);
+    return raw ? JSON.parse(raw) : null;
+  } catch (e) {
+    return null;
+  }
+};
+
+const safeWriteStorage = (key, value) => {
+  if (!key || typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(key, JSON.stringify(value));
+  } catch (e) {
+    console.warn('Gagal menyimpan draft ke localStorage:', e);
+  }
+};
+
+const safeRemoveStorage = (key) => {
+  if (!key || typeof window === 'undefined') return;
+  try {
+    window.localStorage.removeItem(key);
+  } catch (e) {
+    console.warn('Gagal menghapus draft dari localStorage:', e);
+  }
+};
 
 const RekapNilai = ({ activeTASemester, userId }) => {
   const { toast } = useToast();
@@ -48,6 +76,138 @@ const RekapNilai = ({ activeTASemester, userId }) => {
   const [errorDetails, setErrorDetails] = useState([]);
   const [showErrorDetails, setShowErrorDetails] = useState(false);
 
+  // Persistence & auto-save state for Analisis Soal
+  const [analisisSyncStatus, setAnalisisSyncStatus] = useState('idle'); // 'idle' | 'loading' | 'saving' | 'saved' | 'local_only' | 'error'
+  const [lastSavedAt, setLastSavedAt] = useState(null);
+  const [isSavingAnalisis, setIsSavingAnalisis] = useState(false);
+  const [dirtyTrigger, setDirtyTrigger] = useState({ rev: 0, assignment: '', tpKey: '' });
+
+  const isHydratingAnalisisRef = useRef(false);
+  const saveTimerRef = useRef(null);
+  const pendingServerSaveRef = useRef(null);
+  const activeContextRef = useRef('');
+  const restoredUiTaRef = useRef(null);
+
+  const getUiStorageKey = useCallback(() => {
+    if (!userId || !activeTASemester?.id_ta_semester) return null;
+    return `sinfomik_rekap_ui_${userId}_${activeTASemester.id_ta_semester}`;
+  }, [userId, activeTASemester?.id_ta_semester]);
+
+  const getDraftStorageKey = useCallback((assignment = selectedAssignment, tpKey = selectedTpAnalysis) => {
+    if (!userId || !activeTASemester?.id_ta_semester || !assignment || !tpKey) return null;
+    return `sinfomik_analisis_draft_${userId}_${activeTASemester.id_ta_semester}_${assignment}_${tpKey}`;
+  }, [userId, activeTASemester?.id_ta_semester, selectedAssignment, selectedTpAnalysis]);
+
+  const bumpAnalisisDirty = useCallback(() => {
+    if (isHydratingAnalisisRef.current || !selectedAssignment || !selectedTpAnalysis) return;
+    setDirtyTrigger(prev => ({
+      rev: prev.rev + 1,
+      assignment: selectedAssignment,
+      tpKey: selectedTpAnalysis
+    }));
+  }, [selectedAssignment, selectedTpAnalysis]);
+
+  const persistAnalisisSnapshot = useCallback(async (snapshot, { immediate = false, showToast = false } = {}) => {
+    if (!snapshot || !snapshot.userId || !snapshot.id_ta_semester || !snapshot.assignment || !snapshot.jenis_penilaian) {
+      return;
+    }
+    if (!Array.isArray(snapshot.questionKeys) || snapshot.questionKeys.length === 0) {
+      return;
+    }
+
+    const ctxKey = `${snapshot.userId}_${snapshot.id_ta_semester}_${snapshot.assignment}_${snapshot.jenis_penilaian}`;
+    const draftKey = `sinfomik_analisis_draft_${snapshot.userId}_${snapshot.id_ta_semester}_${snapshot.assignment}_${snapshot.jenis_penilaian}`;
+    const nowIso = new Date().toISOString();
+
+    safeWriteStorage(draftKey, {
+      numQuestions: snapshot.numQuestions,
+      questionKeys: snapshot.questionKeys,
+      weights: snapshot.weights,
+      answers: snapshot.answers,
+      analysisResults: snapshot.analysisResults,
+      cronbachAlpha: snapshot.cronbachAlpha,
+      semValue: snapshot.semValue,
+      dirty: true,
+      updatedAt: nowIso
+    });
+
+    const apiPayload = {
+      id_guru: snapshot.userId,
+      id_mapel: snapshot.id_mapel,
+      id_kelas: snapshot.id_kelas,
+      id_ta_semester: snapshot.id_ta_semester,
+      jenis_penilaian: snapshot.jenis_penilaian,
+      num_questions: snapshot.numQuestions,
+      question_keys: snapshot.questionKeys,
+      weights: snapshot.weights,
+      answers: snapshot.answers,
+      analysis_results: snapshot.analysisResults,
+      cronbach_alpha: snapshot.cronbachAlpha,
+      sem_value: snapshot.semValue
+    };
+
+    pendingServerSaveRef.current = { contextKey: ctxKey, draftKey, payload: apiPayload, snapshot };
+
+    const executeServerSave = async () => {
+      if (activeContextRef.current === ctxKey) {
+        setAnalisisSyncStatus('saving');
+      }
+      if (showToast) setIsSavingAnalisis(true);
+      try {
+        const res = await guruApi.saveAnalisisSoal(apiPayload);
+        const savedAt = res?.updated_at || new Date().toISOString();
+        safeWriteStorage(draftKey, {
+          numQuestions: snapshot.numQuestions,
+          questionKeys: snapshot.questionKeys,
+          weights: snapshot.weights,
+          answers: snapshot.answers,
+          analysisResults: snapshot.analysisResults,
+          cronbachAlpha: snapshot.cronbachAlpha,
+          semValue: snapshot.semValue,
+          dirty: false,
+          updatedAt: savedAt
+        });
+        if (pendingServerSaveRef.current?.contextKey === ctxKey) {
+          pendingServerSaveRef.current = null;
+        }
+        if (activeContextRef.current === ctxKey) {
+          setAnalisisSyncStatus('saved');
+          setLastSavedAt(savedAt);
+        }
+        if (showToast) {
+          toast.success('Data analisis soal berhasil disimpan ke server!');
+        }
+      } catch (err) {
+        console.warn('Gagal sinkronisasi analisis soal ke server (draft lokal tetap aman):', err);
+        if (activeContextRef.current === ctxKey) {
+          setAnalisisSyncStatus('local_only');
+        }
+        if (showToast) {
+          toast.warning(`Disimpan sebagai draft lokal. Gagal sinkron ke server: ${err.message}`);
+        }
+      } finally {
+        if (showToast) setIsSavingAnalisis(false);
+      }
+    };
+
+    if (saveTimerRef.current) {
+      clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+
+    if (immediate) {
+      await executeServerSave();
+    } else {
+      if (activeContextRef.current === ctxKey) {
+        setAnalisisSyncStatus('saving');
+      }
+      saveTimerRef.current = setTimeout(() => {
+        saveTimerRef.current = null;
+        executeServerSave();
+      }, 900);
+    }
+  }, [toast]);
+
 
   const classifyByP = (p) => {
     if (p === null || p === undefined) return '-';
@@ -76,6 +236,40 @@ const RekapNilai = ({ activeTASemester, userId }) => {
     return null;
   };
 
+  const buildAnalisisSnapshot = useCallback((overrides = {}) => {
+    if (!selectedAssignment || !activeTASemester?.id_ta_semester || !userId) return null;
+    const [kelasId, mapelId] = selectedAssignment.split('-').map(Number);
+    if (!Number.isInteger(kelasId) || !Number.isInteger(mapelId)) return null;
+    return {
+      userId,
+      id_ta_semester: activeTASemester.id_ta_semester,
+      assignment: selectedAssignment,
+      id_kelas: kelasId,
+      id_mapel: mapelId,
+      jenis_penilaian: selectedTpAnalysis,
+      numQuestions,
+      questionKeys,
+      weights,
+      answers,
+      analysisResults,
+      cronbachAlpha,
+      semValue,
+      ...overrides
+    };
+  }, [
+    selectedAssignment,
+    activeTASemester?.id_ta_semester,
+    userId,
+    selectedTpAnalysis,
+    numQuestions,
+    questionKeys,
+    weights,
+    answers,
+    analysisResults,
+    cronbachAlpha,
+    semValue
+  ]);
+
   const runAnalysis = () => {
     // Validasi: harus ada grid soal terlebih dahulu
     if (!questionKeys || questionKeys.length === 0) {
@@ -83,12 +277,16 @@ const RekapNilai = ({ activeTASemester, userId }) => {
       return;
     }
 
+    const studentsForCTT = (analysisStudents && analysisStudents.length > 0)
+      ? analysisStudents
+      : rekapTableData.map(r => ({ id_siswa: r.id_siswa, nama_siswa: r.nama_siswa }));
+
     // Untuk analisis soal UAS, gunakan questionKeys (bukan TP)
     const itemKeys = questionKeys;
     const { results, cronbachAlpha: alpha, semValue: sem } = runCTTAnalysis({
       itemKeys,
       questionKeys,
-      analysisStudents,
+      analysisStudents: studentsForCTT,
       answers,
       weights,
       questionWeights,
@@ -97,13 +295,23 @@ const RekapNilai = ({ activeTASemester, userId }) => {
       computeStudentTotalFromAnswers
     });
 
-    // Recompute difficulty labels using local nmin/classify function
+    // Recompute difficulty labels using local classify function
     const labeled = results.map(r => ({ ...r, difficulty: classifyByP(r.p_value, r.n) }));
 
     setAnalysisResults(labeled);
     setCronbachAlpha(alpha);
     setSemValue(sem);
-    toast.success('Analisis berhasil dijalankan!');
+
+    const snapshot = buildAnalisisSnapshot({
+      analysisResults: labeled,
+      cronbachAlpha: alpha,
+      semValue: sem
+    });
+    if (snapshot) {
+      persistAnalisisSnapshot(snapshot, { immediate: true });
+    }
+
+    toast.success('Analisis berhasil dijalankan dan disimpan!');
   };
 
   const analysisColumns = [
@@ -118,7 +326,7 @@ const RekapNilai = ({ activeTASemester, userId }) => {
       key: 'difficulty', label: 'Difficulty', render: (v, row) => {
         let cls = 'bg-yellow-200 text-yellow-800';
         if (v === 'Mudah') cls = 'bg-green-200 text-green-800';
-        if (v === 'Sulit') cls = 'bg-red-200 text-red-800';
+        if (v === 'Sukar' || v === 'Sulit') cls = 'bg-red-200 text-red-800';
         if (v === 'Insufficient data') cls = 'bg-gray-100 text-gray-600';
         return <span className={`px-2 py-1 rounded ${cls}`}>{v}</span>;
       }
@@ -130,29 +338,21 @@ const RekapNilai = ({ activeTASemester, userId }) => {
   const [classNameExport, setClassNameExport] = useState('');
 
   const fetchStudentsForAnalysis = async () => {
-    if (!currentAssignment || !activeTASemester) return;
+    if (!selectedAssignment || !activeTASemester) return [];
     const [kelasId] = `${selectedAssignment}`.split('-').map(Number);
     try {
       const res = await guruApi.getStudentsInClass(kelasId, activeTASemester.id_ta_semester);
       if (res && Array.isArray(res)) {
-        // map to expected shape
-        const students = res.map(s => ({ id_siswa: s.id_siswa || s.id, nama_siswa: s.nama_siswa || s.nama }));
+        const students = res
+          .map(s => ({ id_siswa: s.id_siswa || s.id, nama_siswa: s.nama_siswa || s.nama }))
+          .sort((a, b) => (a.nama_siswa || '').localeCompare(b.nama_siswa || '', 'id', { sensitivity: 'base' }));
         setAnalysisStudents(students);
-        // initialize answers if questions already exist
-        if (questionKeys && questionKeys.length > 0) {
-          const newAnswers = { ...answers };
-          students.forEach(st => {
-            if (!newAnswers[st.id_siswa]) {
-              newAnswers[st.id_siswa] = {};
-              questionKeys.forEach(k => newAnswers[st.id_siswa][k] = '');
-            }
-          });
-          setAnswers(newAnswers);
-        }
+        return students;
       }
     } catch (err) {
       console.error('Error fetching students:', err);
     }
+    return [];
   };
 
   const getDefaultForScale = (scale) => {
@@ -172,11 +372,13 @@ const RekapNilai = ({ activeTASemester, userId }) => {
     if (n <= 0) return;
 
     // Fetch students dulu untuk pastikan data lengkap
-    await fetchStudentsForAnalysis();
+    const fetchedStudents = await fetchStudentsForAnalysis();
 
     const keys = Array.from({ length: n }, (_, i) => `Q${i + 1}`);
+    const lengthChanged = keys.length !== questionKeys.length;
     setQuestionKeys(keys);
-    // initialize weights (bobot = max score)
+
+    // initialize weights (bobot = max score), preserve existing weights
     const newWeights = { ...weights };
     keys.forEach(k => {
       if (newWeights[k] === undefined) newWeights[k] = 1; // Default bobot = 1
@@ -184,9 +386,16 @@ const RekapNilai = ({ activeTASemester, userId }) => {
     setWeights(newWeights);
 
     // initialize answers for students available (include ALL students, bahkan yang tanpa nilai)
-    // Gunakan analysisStudents yang sudah di-fetch, fallback ke rekapTableData jika masih kosong
-    const students = (analysisStudents && analysisStudents.length > 0) ? analysisStudents : rekapTableData.map(r => ({ id_siswa: r.id_siswa, nama_siswa: r.nama_siswa }));
-    const newAnswers = { ...answers };
+    const students = (fetchedStudents && fetchedStudents.length > 0)
+      ? fetchedStudents
+      : ((analysisStudents && analysisStudents.length > 0)
+        ? analysisStudents
+        : rekapTableData.map(r => ({ id_siswa: r.id_siswa, nama_siswa: r.nama_siswa })));
+
+    const newAnswers = {};
+    Object.entries(answers || {}).forEach(([sid, row]) => {
+      newAnswers[sid] = { ...row };
+    });
     students.forEach(st => {
       if (!newAnswers[st.id_siswa]) {
         newAnswers[st.id_siswa] = {};
@@ -194,13 +403,25 @@ const RekapNilai = ({ activeTASemester, userId }) => {
       keys.forEach(k => { if (newAnswers[st.id_siswa][k] === undefined) newAnswers[st.id_siswa][k] = ''; });
     });
     setAnswers(newAnswers);
+
+    if (lengthChanged && analysisResults.length > 0) {
+      setAnalysisResults([]);
+      setCronbachAlpha(null);
+      setSemValue(null);
+    }
+
+    bumpAnalisisDirty();
   };
 
   const setCellValue = (id_siswa, key, value) => {
-    const newAnswers = { ...answers };
-    if (!newAnswers[id_siswa]) newAnswers[id_siswa] = {};
-    newAnswers[id_siswa][key] = value;
-    setAnswers(newAnswers);
+    setAnswers(prev => ({
+      ...prev,
+      [id_siswa]: {
+        ...(prev[id_siswa] || {}),
+        [key]: value
+      }
+    }));
+    bumpAnalisisDirty();
   };
 
   const computeStudentTotalFromAnswers = (id_siswa) => {
@@ -316,7 +537,7 @@ const RekapNilai = ({ activeTASemester, userId }) => {
     a.href = url; a.download = `analysis_${subjectName || selectedAssignment || 'analysis'}.csv`; document.body.appendChild(a); a.click(); URL.revokeObjectURL(url); document.body.removeChild(a);
   };
 
-  // Download template Excel untuk input data
+  // Download template Excel untuk input data (pre-fill nilai yang sudah tersimpan jika ada)
   const downloadTemplateExcel = async () => {
     if (!questionKeys || questionKeys.length === 0) {
       toast.error('Harap generate grid terlebih dahulu!');
@@ -337,9 +558,16 @@ const RekapNilai = ({ activeTASemester, userId }) => {
     const bobotRow = ['', 'BOBOT →', ...questionKeys.map(k => weights[k] || 1)];
     data.push(bobotRow);
 
-    // Row 3+: Data siswa (No, Nama, kosong untuk setiap soal)
+    // Row 3+: Data siswa (pre-fill skor yang sudah ada di grid agar mudah edit/remedial)
     students.forEach((s, idx) => {
-      const row = [idx + 1, s.nama_siswa, ...questionKeys.map(() => '')];
+      const row = [
+        idx + 1,
+        s.nama_siswa,
+        ...questionKeys.map(k => {
+          const val = answers[s.id_siswa]?.[k];
+          return val !== undefined && val !== null && val !== '' ? Number(val) : '';
+        })
+      ];
       data.push(row);
     });
 
@@ -354,7 +582,7 @@ const RekapNilai = ({ activeTASemester, userId }) => {
     toast.success(`Template Excel berhasil didownload! (${questionKeys.length} soal, ${students.length} siswa)`);
   };
 
-  // Upload dan parse Excel (bisa tanpa generate grid dulu!)
+  // Upload dan parse Excel (mendukung merge untuk remedial/susulan)
   const handleUploadExcel = async (e) => {
     const file = e.target.files[0];
     if (!file) return;
@@ -374,6 +602,19 @@ const RekapNilai = ({ activeTASemester, userId }) => {
       e.target.value = '';
       return;
     }
+
+    // Snapshot current state for async FileReader callback
+    const existingQuestionKeys = [...(questionKeys || [])];
+    const existingWeights = { ...(weights || {}) };
+    const existingAnswers = {};
+    Object.entries(answers || {}).forEach(([sid, row]) => {
+      existingAnswers[sid] = { ...row };
+    });
+    const hadAnalysisResults = Boolean(analysisResults && analysisResults.length > 0);
+    const studentsSnapshot = analysisStudents.length > 0
+      ? analysisStudents
+      : rekapTableData.map(r => ({ id_siswa: r.id_siswa, nama_siswa: r.nama_siswa }));
+    const uploadContext = buildAnalisisSnapshot();
 
     try {
       const XLSX = await import('xlsx');
@@ -421,16 +662,30 @@ const RekapNilai = ({ activeTASemester, userId }) => {
           // Auto-convert ke format Q1, Q2, Q3, ... (support format apapun)
           const qCols = rawQCols.map((col, idx) => {
             const colStr = String(col || '').trim();
-            // Jika sudah format Q1, Q2, ... keep as is
-            if (/^Q\d+$/i.test(colStr)) return colStr;
-            // Jika cuma angka (1, 2, 3, ...) convert ke Q1, Q2, Q3
+            if (/^Q\d+$/i.test(colStr)) return colStr.toUpperCase();
             if (/^\d+$/.test(colStr)) return `Q${colStr}`;
-            // Jika "Soal 1", "Soal 2", ... extract angka
             const match = colStr.match(/(\d+)/);
             if (match) return `Q${match[1]}`;
-            // Default: Q1, Q2, Q3, ... based on index
             return `Q${idx + 1}`;
           });
+
+          const hasExistingAnswers = Object.values(existingAnswers).some(
+            row => row && Object.values(row).some(v => v !== '' && v !== null && v !== undefined)
+          );
+          const isSameStructure =
+            existingQuestionKeys.length > 0 &&
+            qCols.length === existingQuestionKeys.length &&
+            qCols.every((q, idx) => q === existingQuestionKeys[idx]);
+
+          if (hasExistingAnswers && !isSameStructure) {
+            const confirmed = window.confirm(
+              `Grid saat ini sudah berisi nilai (${existingQuestionKeys.length} soal), sedangkan Excel memiliki ${qCols.length} soal. Ganti seluruh grid dengan data dari Excel?`
+            );
+            if (!confirmed) {
+              e.target.value = '';
+              return;
+            }
+          }
 
           // Parse bobot (row 1): ['', 'BOBOT →', 1, 1, ...]
           const bobotRow = json[1];
@@ -441,36 +696,33 @@ const RekapNilai = ({ activeTASemester, userId }) => {
             const bobotValue = bobotRow[idx + 2];
             const bobotNum = Number(bobotValue);
 
-            // Validasi bobot harus angka positif
             if (bobotValue === null || bobotValue === undefined || bobotValue === '' || isNaN(bobotNum) || bobotNum <= 0) {
               invalidWeights.push(`${q} (${bobotValue})`);
-              newWeights[q] = 1; // Default ke 1 jika invalid
+              newWeights[q] = (isSameStructure && existingWeights[q]) ? Number(existingWeights[q]) : 1;
             } else {
               newWeights[q] = bobotNum;
             }
           });
 
-          // Warning jika ada bobot invalid
           if (invalidWeights.length > 0) {
             console.warn('Invalid weights detected:', invalidWeights);
-            toast.warning(`⚠️ Bobot tidak valid untuk: ${invalidWeights.join(', ')}. Menggunakan bobot default = 1.`);
+            toast.warning(`⚠️ Bobot tidak valid untuk: ${invalidWeights.join(', ')}. Menggunakan bobot sebelumnya / default = 1.`);
           }
 
           // Parse data siswa (row 2+)
           const newAnswers = {};
-          const students = analysisStudents.length > 0 ? analysisStudents : rekapTableData.map(r => ({ id_siswa: r.id_siswa, nama_siswa: r.nama_siswa }));
+          const students = studentsSnapshot;
 
-          // Validasi: pastikan ada data siswa di sistem
           if (students.length === 0) {
             toast.error('❌ Tidak ada data siswa di sistem! Pastikan sudah ada siswa di kelas ini atau generate grid terlebih dahulu.');
             e.target.value = '';
             return;
           }
 
-          const matchedStudents = []; // Track matched students
-          const unmatchedNames = []; // Track unmatched names
-          const invalidValues = []; // Track invalid values (nilai > bobot)
-          const duplicateNames = new Set(); // Track duplicate student names
+          const matchedStudents = [];
+          const unmatchedNames = [];
+          const invalidValues = [];
+          const duplicateNames = new Set();
           const seenNames = new Set();
 
           for (let i = 2; i < json.length; i++) {
@@ -480,13 +732,11 @@ const RekapNilai = ({ activeTASemester, userId }) => {
             const namaSiswa = String(row[1] || '').trim();
             if (!namaSiswa || namaSiswa === 'BOBOT →' || namaSiswa.toLowerCase() === 'total bobot') continue;
 
-            // Deteksi duplicate names di Excel
             if (seenNames.has(namaSiswa.toLowerCase())) {
               duplicateNames.add(namaSiswa);
             }
             seenNames.add(namaSiswa.toLowerCase());
 
-            // Cari siswa berdasarkan nama (case-insensitive, flexible matching)
             const student = students.find(s =>
               s.nama_siswa.toLowerCase().trim() === namaSiswa.toLowerCase().trim()
             );
@@ -499,26 +749,22 @@ const RekapNilai = ({ activeTASemester, userId }) => {
             if (!newAnswers[student.id_siswa]) newAnswers[student.id_siswa] = {};
             matchedStudents.push(student);
 
-            // Parse nilai per soal dengan validasi
             qCols.forEach((q, idx) => {
               const val = row[idx + 2];
               if (val !== null && val !== undefined && val !== '') {
                 const numVal = Number(val);
                 const bobotSoal = newWeights[q] || 1;
 
-                // Validasi: nilai harus numerik
                 if (isNaN(numVal)) {
                   invalidValues.push(`${namaSiswa} - ${q}: "${val}" (bukan angka)`);
                   return;
                 }
 
-                // Validasi: nilai tidak boleh negatif
                 if (numVal < 0) {
                   invalidValues.push(`${namaSiswa} - ${q}: ${numVal} (negatif)`);
                   return;
                 }
 
-                // Warning: nilai melebihi bobot (tetap dimasukkan tapi dengan warning)
                 if (numVal > bobotSoal) {
                   invalidValues.push(`${namaSiswa} - ${q}: ${numVal} > bobot ${bobotSoal}`);
                 }
@@ -528,7 +774,6 @@ const RekapNilai = ({ activeTASemester, userId }) => {
             });
           }
 
-          // Validasi: minimal 1 siswa harus match
           if (matchedStudents.length === 0) {
             const errors = unmatchedNames.map(name => ({
               student: name,
@@ -541,19 +786,75 @@ const RekapNilai = ({ activeTASemester, userId }) => {
             return;
           }
 
+          // Merge existing answers if grid structure matches (remedial/susulan), else replace
+          const isMerged = hasExistingAnswers && isSameStructure;
+          let finalAnswers = newAnswers;
+          if (isMerged) {
+            finalAnswers = { ...existingAnswers };
+            matchedStudents.forEach(st => {
+              const currentRow = { ...(finalAnswers[st.id_siswa] || {}) };
+              qCols.forEach(q => {
+                const incoming = newAnswers[st.id_siswa]?.[q];
+                if (incoming !== undefined && incoming !== null && incoming !== '') {
+                  currentRow[q] = incoming;
+                }
+              });
+              finalAnswers[st.id_siswa] = currentRow;
+            });
+          }
+
+          // Recompute CTT automatically if analysis was already displayed, else clear stale results
+          let nextAnalysisResults = [];
+          let nextAlpha = null;
+          let nextSem = null;
+          if (hadAnalysisResults && (isMerged || isSameStructure)) {
+            const cttOut = runCTTAnalysis({
+              itemKeys: qCols,
+              questionKeys: qCols,
+              analysisStudents: students,
+              answers: finalAnswers,
+              weights: newWeights,
+              questionWeights,
+              scale,
+              rekapTableData,
+              computeStudentTotalFromAnswers
+            });
+            nextAnalysisResults = cttOut.results.map(r => ({ ...r, difficulty: classifyByP(r.p_value, r.n) }));
+            nextAlpha = cttOut.cronbachAlpha;
+            nextSem = cttOut.semValue;
+          }
+
           // Update state
           setWeights(newWeights);
-          setAnswers(newAnswers);
+          setAnswers(finalAnswers);
           setQuestionKeys(qCols);
+          setNumQuestions(qCols.length);
+          setAnalysisResults(nextAnalysisResults);
+          setCronbachAlpha(nextAlpha);
+          setSemValue(nextSem);
 
-          // Auto-populate analysisStudents jika belum ada
           if (analysisStudents.length === 0 && matchedStudents.length > 0) {
             setAnalysisStudents(matchedStudents);
           }
 
+          if (uploadContext) {
+            persistAnalisisSnapshot(
+              {
+                ...uploadContext,
+                numQuestions: qCols.length,
+                questionKeys: qCols,
+                weights: newWeights,
+                answers: finalAnswers,
+                analysisResults: nextAnalysisResults,
+                cronbachAlpha: nextAlpha,
+                semValue: nextSem
+              },
+              { immediate: true }
+            );
+          }
+
           const errors = [];
 
-          // Collect all errors for detail panel
           if (unmatchedNames.length > 0) {
             unmatchedNames.forEach(name => {
               errors.push({
@@ -574,8 +875,6 @@ const RekapNilai = ({ activeTASemester, userId }) => {
 
           if (invalidValues.length > 0) {
             invalidValues.forEach(errMsg => {
-              // Parse error message untuk extract info
-              // Format: "Nama - Q1: nilai (deskripsi)"
               const parts = errMsg.split(' - ');
               const studentName = parts[0];
               const questionPart = parts[1] || '';
@@ -592,18 +891,24 @@ const RekapNilai = ({ activeTASemester, userId }) => {
             });
           }
 
-          // Set error details if any and show toast notification
           if (errors.length > 0) {
             setErrorDetails(errors);
             setShowErrorDetails(true);
-            toast.warning(`⚠️ Excel diupload dengan ${errors.length} masalah. ${qCols.length} soal, ${matchedStudents.length} siswa berhasil dimuat. Klik "Detail Error" untuk melihat.`);
+            toast.warning(
+              isMerged
+                ? `⚠️ Excel digabungkan (${matchedStudents.length} siswa) dengan ${errors.length} catatan. Klik "Detail Error" untuk melihat.`
+                : `⚠️ Excel diupload dengan ${errors.length} masalah. ${qCols.length} soal, ${matchedStudents.length} siswa berhasil dimuat.`
+            );
           } else {
             setErrorDetails([]);
             setShowErrorDetails(false);
-            toast.success(`✅ Excel berhasil diupload! 📊 ${qCols.length} soal, ${matchedStudents.length} siswa berhasil dimuat.`);
+            toast.success(
+              isMerged
+                ? `✅ Data ${matchedStudents.length} siswa berhasil digabungkan (merge) tanpa menghapus nilai siswa lain!`
+                : `✅ Excel berhasil diupload! 📊 ${qCols.length} soal, ${matchedStudents.length} siswa berhasil dimuat.`
+            );
           }
 
-          // Reset file input
           e.target.value = '';
 
         } catch (err) {
@@ -700,24 +1005,24 @@ const RekapNilai = ({ activeTASemester, userId }) => {
         return;
       }
 
-      // Execute all saves
-      const results = await Promise.allSettled(gradePromises);
+      // Execute all saves + ensure analysis is also saved to DB
+      const snapshot = buildAnalisisSnapshot();
+      const [results] = await Promise.all([
+        Promise.allSettled(gradePromises),
+        snapshot ? persistAnalisisSnapshot(snapshot, { immediate: true }) : Promise.resolve()
+      ]);
+
       const successful = results.filter(r => r.status === 'fulfilled').length;
       const failed = results.filter(r => r.status === 'rejected').length;
 
       if (successful > 0 && failed === 0) {
+        try {
+          const updatedRekap = await guruApi.getRekapNilai(userId, mapelId, kelasId, activeTASemester.id_ta_semester);
+          setRekapNilai(updatedRekap || []);
+        } catch (refreshErr) {
+          console.warn('Gagal refresh rekap nilai setelah simpan:', refreshErr);
+        }
         toast.success(`Berhasil menyimpan ${successful} nilai ke Rapor!`);
-        // Reload rekap data to reflect changes in the main table
-        // We can just trigger the effect by faking a reload or calling fetchData/fetchRekap logic if exposed
-        // ideally we re-call the main loader
-        // Trigger re-fetch of rekap data by toggling a dummy state or just re-running the effect dependency? 
-        // Best way: duplicate the fetchRekap logic or extract it. 
-        // For now, let's just let the user see the toast. The main tab 'Rekap Nilai' will auto-refresh if we switch tabs or if we force it.
-        // Actually, we should probably force reload the rekap data so if they switch back to 'Rekap' tab it's updated.
-        // We can do this by:
-        // setLoadingRekap(true); ... fetchRekap(); ... but fetchRekap is inside useEffect.
-        // We'll just trust the user to refresh or switch tabs, or we can force a location reload or similar but that's bad UX.
-        // Let's leave it as is, the Toast is sufficient confirmation.
       } else if (successful > 0 && failed > 0) {
         toast.warning(`${successful} nilai berhasil disimpan, ${failed} gagal.`);
       } else {
@@ -732,6 +1037,51 @@ const RekapNilai = ({ activeTASemester, userId }) => {
     }
   };
 
+  const handleSaveAnalisisManual = async () => {
+    const snapshot = buildAnalisisSnapshot();
+    if (!snapshot || !snapshot.questionKeys || snapshot.questionKeys.length === 0) {
+      toast.error('Belum ada grid soal untuk disimpan.');
+      return;
+    }
+    await persistAnalisisSnapshot(snapshot, { immediate: true, showToast: true });
+  };
+
+  const handleResetAnalisisGrid = async () => {
+    if (!window.confirm('Yakin ingin menghapus seluruh data grid dan analisis tersimpan untuk penilaian ini?')) {
+      return;
+    }
+
+    if (saveTimerRef.current) {
+      clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    pendingServerSaveRef.current = null;
+
+    setQuestionKeys([]);
+    setAnswers({});
+    setWeights({});
+    setAnalysisResults([]);
+    setCronbachAlpha(null);
+    setSemValue(null);
+    setNumQuestions(10);
+
+    const draftKey = getDraftStorageKey();
+    safeRemoveStorage(draftKey);
+
+    if (selectedAssignment && activeTASemester?.id_ta_semester && userId) {
+      const [kelasId, mapelId] = selectedAssignment.split('-').map(Number);
+      try {
+        await guruApi.deleteAnalisisSoal(userId, mapelId, kelasId, activeTASemester.id_ta_semester, selectedTpAnalysis);
+      } catch (err) {
+        console.warn('Gagal menghapus analisis dari server:', err);
+      }
+    }
+
+    setAnalisisSyncStatus('idle');
+    setLastSavedAt(null);
+    toast.success('Grid dan data analisis soal berhasil direset');
+  };
+
   const fetchData = async () => {
     setLoading(true);
     setError(null);
@@ -742,6 +1092,30 @@ const RekapNilai = ({ activeTASemester, userId }) => {
       }
       const assignmentsData = await guruApi.getGuruAssignments(userId, activeTASemester.id_ta_semester);
       setAssignments(assignmentsData);
+
+      const uiKey = getUiStorageKey();
+      const savedUi = safeReadStorage(uiKey);
+      const taKey = `${userId}_${activeTASemester.id_ta_semester}`;
+      const shouldRestoreUi = restoredUiTaRef.current !== taKey;
+
+      if (shouldRestoreUi) {
+        restoredUiTaRef.current = taKey;
+        if (savedUi) {
+          if (savedUi.activeTab === 'rekap' || savedUi.activeTab === 'analysis') {
+            setActiveTab(savedUi.activeTab);
+          }
+          if (savedUi.selectedTpAnalysis) {
+            setSelectedTpAnalysis(savedUi.selectedTpAnalysis);
+          }
+          if (
+            savedUi.selectedAssignment &&
+            assignmentsData.some(a => `${a.id_kelas}-${a.id_mapel}` === savedUi.selectedAssignment)
+          ) {
+            setSelectedAssignment(savedUi.selectedAssignment);
+            return;
+          }
+        }
+      }
 
       if (assignmentsData.length > 0 && !selectedAssignment) {
         setSelectedAssignment(`${assignmentsData[0].id_kelas}-${assignmentsData[0].id_mapel}`);
@@ -756,6 +1130,208 @@ const RekapNilai = ({ activeTASemester, userId }) => {
   useEffect(() => {
     fetchData();
   }, [activeTASemester, userId]);
+
+  // Persist selected tab, assignment, and assessment choice across menu switches
+  useEffect(() => {
+    const uiKey = getUiStorageKey();
+    if (!uiKey || !selectedAssignment) return;
+    safeWriteStorage(uiKey, {
+      activeTab,
+      selectedAssignment,
+      selectedTpAnalysis
+    });
+  }, [activeTab, selectedAssignment, selectedTpAnalysis, getUiStorageKey]);
+
+  // Hydrate Analisis Soal from local draft or PostgreSQL when assignment/assessment changes
+  useEffect(() => {
+    // Flush any pending unsaved changes from the previous context first
+    if (saveTimerRef.current) {
+      clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    if (pendingServerSaveRef.current) {
+      const pending = pendingServerSaveRef.current;
+      pendingServerSaveRef.current = null;
+      guruApi.saveAnalisisSoal(pending.payload)
+        .then(res => {
+          safeWriteStorage(pending.draftKey, {
+            numQuestions: pending.snapshot.numQuestions,
+            questionKeys: pending.snapshot.questionKeys,
+            weights: pending.snapshot.weights,
+            answers: pending.snapshot.answers,
+            analysisResults: pending.snapshot.analysisResults,
+            cronbachAlpha: pending.snapshot.cronbachAlpha,
+            semValue: pending.snapshot.semValue,
+            dirty: false,
+            updatedAt: res?.updated_at || new Date().toISOString()
+          });
+        })
+        .catch(err => console.warn('Flush save sebelum pindah konteks gagal:', err));
+    }
+
+    if (!selectedAssignment || !selectedTpAnalysis || !activeTASemester?.id_ta_semester || !userId) {
+      return;
+    }
+
+    let cancelled = false;
+    const [kelasId, mapelId] = selectedAssignment.split('-').map(Number);
+    if (!Number.isInteger(kelasId) || !Number.isInteger(mapelId)) return;
+
+    const taId = activeTASemester.id_ta_semester;
+    const ctxKey = `${userId}_${taId}_${selectedAssignment}_${selectedTpAnalysis}`;
+    const draftKey = `sinfomik_analisis_draft_${userId}_${taId}_${selectedAssignment}_${selectedTpAnalysis}`;
+    activeContextRef.current = ctxKey;
+
+    const hydrateAnalisis = async () => {
+      isHydratingAnalisisRef.current = true;
+      setAnalisisSyncStatus('loading');
+
+      const draft = safeReadStorage(draftKey);
+      let serverData = null;
+
+      try {
+        const resp = await guruApi.getAnalisisSoal(userId, mapelId, kelasId, taId, selectedTpAnalysis);
+        if (resp && resp.success && resp.data) {
+          serverData = resp.data;
+        }
+      } catch (err) {
+        console.warn('Gagal mengambil analisis soal dari server, fallback ke draft lokal:', err);
+      }
+
+      if (cancelled) return;
+
+      const hasDraft = Boolean(draft && Array.isArray(draft.questionKeys) && draft.questionKeys.length > 0);
+      const hasServer = Boolean(serverData && Array.isArray(serverData.question_keys) && serverData.question_keys.length > 0);
+      const draftTime = draft?.updatedAt ? new Date(draft.updatedAt).getTime() : 0;
+      const serverTime = serverData?.updated_at ? new Date(serverData.updated_at).getTime() : 0;
+
+      if (hasDraft && (!hasServer || draft.dirty || draftTime > serverTime)) {
+        setNumQuestions(draft.numQuestions || draft.questionKeys.length || 10);
+        setQuestionKeys(draft.questionKeys);
+        setWeights(draft.weights || {});
+        setAnswers(draft.answers || {});
+        setAnalysisResults(Array.isArray(draft.analysisResults) ? draft.analysisResults : []);
+        setCronbachAlpha(draft.cronbachAlpha ?? null);
+        setSemValue(draft.semValue ?? null);
+        setLastSavedAt(draft.updatedAt || null);
+
+        if (draft.dirty) {
+          setAnalisisSyncStatus('local_only');
+          // Attempt background sync for unsynced local draft
+          persistAnalisisSnapshot(
+            {
+              userId,
+              id_ta_semester: taId,
+              assignment: selectedAssignment,
+              id_kelas: kelasId,
+              id_mapel: mapelId,
+              jenis_penilaian: selectedTpAnalysis,
+              numQuestions: draft.numQuestions || draft.questionKeys.length || 10,
+              questionKeys: draft.questionKeys,
+              weights: draft.weights || {},
+              answers: draft.answers || {},
+              analysisResults: Array.isArray(draft.analysisResults) ? draft.analysisResults : [],
+              cronbachAlpha: draft.cronbachAlpha ?? null,
+              semValue: draft.semValue ?? null
+            },
+            { immediate: true }
+          );
+        } else {
+          setAnalisisSyncStatus('saved');
+        }
+      } else if (hasServer) {
+        const restoredNum = serverData.num_questions || serverData.question_keys.length || 10;
+        const restoredKeys = serverData.question_keys || [];
+        const restoredWeights = serverData.weights || {};
+        const restoredAnswers = serverData.answers || {};
+        const restoredResults = Array.isArray(serverData.analysis_results) ? serverData.analysis_results : [];
+        const restoredAlpha = serverData.cronbach_alpha ?? null;
+        const restoredSem = serverData.sem_value ?? null;
+
+        setNumQuestions(restoredNum);
+        setQuestionKeys(restoredKeys);
+        setWeights(restoredWeights);
+        setAnswers(restoredAnswers);
+        setAnalysisResults(restoredResults);
+        setCronbachAlpha(restoredAlpha);
+        setSemValue(restoredSem);
+        setLastSavedAt(serverData.updated_at || null);
+        setAnalisisSyncStatus('saved');
+
+        safeWriteStorage(draftKey, {
+          numQuestions: restoredNum,
+          questionKeys: restoredKeys,
+          weights: restoredWeights,
+          answers: restoredAnswers,
+          analysisResults: restoredResults,
+          cronbachAlpha: restoredAlpha,
+          semValue: restoredSem,
+          dirty: false,
+          updatedAt: serverData.updated_at || new Date().toISOString()
+        });
+      } else {
+        setNumQuestions(10);
+        setQuestionKeys([]);
+        setWeights({});
+        setAnswers({});
+        setAnalysisResults([]);
+        setCronbachAlpha(null);
+        setSemValue(null);
+        setLastSavedAt(null);
+        setAnalisisSyncStatus('idle');
+      }
+
+      isHydratingAnalisisRef.current = false;
+    };
+
+    hydrateAnalisis();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedAssignment, selectedTpAnalysis, activeTASemester?.id_ta_semester, userId, persistAnalisisSnapshot]);
+
+  // Debounced auto-save when user edits grid/weights/answers/analysis
+  useEffect(() => {
+    if (dirtyTrigger.rev === 0) return;
+    if (isHydratingAnalisisRef.current) return;
+    if (dirtyTrigger.assignment !== selectedAssignment || dirtyTrigger.tpKey !== selectedTpAnalysis) return;
+    if (!questionKeys || questionKeys.length === 0) return;
+
+    const snapshot = buildAnalisisSnapshot();
+    if (snapshot) {
+      persistAnalisisSnapshot(snapshot, { immediate: false });
+    }
+  }, [dirtyTrigger, selectedAssignment, selectedTpAnalysis, questionKeys, buildAnalisisSnapshot, persistAnalisisSnapshot]);
+
+  // Flush pending server save on unmount (when switching to another sidebar menu)
+  useEffect(() => {
+    return () => {
+      if (saveTimerRef.current) {
+        clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
+      }
+      if (pendingServerSaveRef.current) {
+        const pending = pendingServerSaveRef.current;
+        pendingServerSaveRef.current = null;
+        guruApi.saveAnalisisSoal(pending.payload)
+          .then(res => {
+            safeWriteStorage(pending.draftKey, {
+              numQuestions: pending.snapshot.numQuestions,
+              questionKeys: pending.snapshot.questionKeys,
+              weights: pending.snapshot.weights,
+              answers: pending.snapshot.answers,
+              analysisResults: pending.snapshot.analysisResults,
+              cronbachAlpha: pending.snapshot.cronbachAlpha,
+              semValue: pending.snapshot.semValue,
+              dirty: false,
+              updatedAt: res?.updated_at || new Date().toISOString()
+            });
+          })
+          .catch(err => console.warn('Flush save saat unmount gagal (draft lokal tetap aman):', err));
+      }
+    };
+  }, []);
 
   useEffect(() => {
     const fetchRekap = async () => {
@@ -782,13 +1358,6 @@ const RekapNilai = ({ activeTASemester, userId }) => {
           // Kemudian load nilai
           const data = await guruApi.getRekapNilai(userId, mapelId, kelasId, activeTASemester.id_ta_semester);
           setRekapNilai(data || []);
-          // Auto-fetch students and generate table when rekap is loaded
-          try {
-            await fetchStudentsForAnalysis();
-            generateGrid();
-          } catch (e) {
-            console.warn('Auto-generate: failed to fetch students or generate grid', e);
-          }
         } catch (err) {
           console.error('Error fetching rekap:', err);
           setError(err.message);
@@ -816,10 +1385,12 @@ const RekapNilai = ({ activeTASemester, userId }) => {
       try {
         const res = await guruApi.getStudentsInClass(kelasId, activeTASemester.id_ta_semester);
         if (res && Array.isArray(res) && res.length > 0) {
-          const students = res.map(s => ({
-            id_siswa: s.id_siswa || s.id,
-            nama_siswa: s.nama_siswa || s.nama
-          }));
+          const students = res
+            .map(s => ({
+              id_siswa: s.id_siswa || s.id,
+              nama_siswa: s.nama_siswa || s.nama
+            }))
+            .sort((a, b) => (a.nama_siswa || '').localeCompare(b.nama_siswa || '', 'id', { sensitivity: 'base' }));
           setAnalysisStudents(students);
         } else if (rekapNilai.length > 0) {
           // Fallback: extract dari rekapNilai jika API gagal
@@ -1270,7 +1841,36 @@ const RekapNilai = ({ activeTASemester, userId }) => {
                     // ANALYSIS TAB
                     <div>
                       <div className="mb-4 p-4 bg-white border rounded">
-                        <h3 className="text-lg font-semibold mb-3">Setup Analisis Soal</h3>
+                        <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                          <h3 className="text-lg font-semibold">Setup Analisis Soal</h3>
+                          <div className="text-xs">
+                            {analisisSyncStatus === 'loading' && (
+                              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-blue-50 text-blue-700 border border-blue-200">
+                                <i className="fas fa-spinner fa-spin"></i> Memuat analisis tersimpan...
+                              </span>
+                            )}
+                            {analisisSyncStatus === 'saving' && (
+                              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-50 text-amber-700 border border-amber-200">
+                                <i className="fas fa-sync fa-spin"></i> Menyimpan otomatis...
+                              </span>
+                            )}
+                            {analisisSyncStatus === 'saved' && (
+                              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-green-50 text-green-700 border border-green-200">
+                                <i className="fas fa-check-circle"></i> Tersimpan otomatis
+                                {lastSavedAt && (
+                                  <span className="text-green-600">
+                                    ({new Date(lastSavedAt).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })})
+                                  </span>
+                                )}
+                              </span>
+                            )}
+                            {analisisSyncStatus === 'local_only' && (
+                              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-yellow-50 text-yellow-800 border border-yellow-300">
+                                <i className="fas fa-exclamation-circle"></i> Draft lokal (klik Simpan Analisis untuk sinkron)
+                              </span>
+                            )}
+                          </div>
+                        </div>
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                           <div>
                             <label className="block text-sm font-medium text-gray-700">Mata Pelajaran (dari Penugasan)</label>
@@ -1318,7 +1918,7 @@ const RekapNilai = ({ activeTASemester, userId }) => {
                               <p className="text-xs text-gray-500 mt-1">Pastikan data sudah terisi</p>
                             </div>
                             <div>
-                              <Button variant="secondary" onClick={() => { setQuestionKeys([]); setAnswers({}); setAnalysisStudents([]); }} className="w-full">Reset Grid</Button>
+                              <Button variant="secondary" onClick={handleResetAnalisisGrid} className="w-full">Reset Grid</Button>
                               <p className="text-xs text-gray-500 mt-1">Hapus semua data grid</p>
                             </div>
                           </div>
@@ -1333,6 +1933,13 @@ const RekapNilai = ({ activeTASemester, userId }) => {
                                 <input type="file" accept=".xlsx,.xls" onChange={handleUploadExcel} className="hidden" id="upload-excel" />
                                 <Button as="span" onClick={() => document.getElementById('upload-excel').click()}>Upload Excel</Button>
                               </label>
+                              <Button
+                                variant="primary"
+                                onClick={handleSaveAnalisisManual}
+                                disabled={!questionKeys || questionKeys.length === 0 || isSavingAnalisis}
+                              >
+                                {isSavingAnalisis ? 'Menyimpan...' : 'Simpan Analisis'}
+                              </Button>
                               <Button 
                                 onClick={() => exportCTTAnalysisToExcel({ 
                                   subjectName: currentAssignment?.nama_mapel || '', 
@@ -1372,9 +1979,14 @@ const RekapNilai = ({ activeTASemester, userId }) => {
                                 setAnalysisResults([]);
                                 setCronbachAlpha(null);
                                 setSemValue(null);
+                                bumpAnalisisDirty();
                                 toast.success('Hasil analisis dihapus');
                               }}>Clear Analysis</Button>
                             </div>
+                            <p className="text-xs text-gray-500 mt-2">
+                              <i className="fas fa-info-circle mr-1 text-indigo-500"></i>
+                              Data grid &amp; analisis tersimpan otomatis per mata pelajaran dan penilaian. Untuk siswa remedial/susulan, Anda bisa langsung mengedit baris siswa tersebut atau upload Excel berisi siswa terkait (data siswa lain tidak akan terhapus).
+                            </p>
                           </div>
                         </div>
 
@@ -1398,12 +2010,14 @@ const RekapNilai = ({ activeTASemester, userId }) => {
                                           value={weights[k] !== undefined && weights[k] !== '' ? weights[k] : ''}
                                           onChange={e => {
                                             const val = e.target.value;
-                                            setWeights({ ...weights, [k]: val === '' ? '' : Number(val) });
+                                            setWeights(prev => ({ ...prev, [k]: val === '' ? '' : Number(val) }));
+                                            bumpAnalisisDirty();
                                           }}
                                           onBlur={e => {
                                             // Set default 1 jika kosong saat blur
                                             if (e.target.value === '' || Number(e.target.value) <= 0) {
-                                              setWeights({ ...weights, [k]: 1 });
+                                              setWeights(prev => ({ ...prev, [k]: 1 }));
+                                              bumpAnalisisDirty();
                                             }
                                           }}
                                           className="w-16 px-1 py-0.5 border rounded text-center"

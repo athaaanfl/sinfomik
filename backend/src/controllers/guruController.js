@@ -555,3 +555,247 @@ exports.deleteManualTp = (req, res) => {
         res.json({ success: true, message: 'TP manual berhasil dihapus' });
     });
 };
+
+// --- Analisis Soal Persistence ---
+
+let analisisSoalTableReady = false;
+let analisisSoalTablePromise = null;
+
+function ensureAnalisisSoalTable(db) {
+    if (analisisSoalTableReady) return Promise.resolve();
+    if (analisisSoalTablePromise) return analisisSoalTablePromise;
+
+    analisisSoalTablePromise = new Promise((resolve, reject) => {
+        db.run(`
+            CREATE TABLE IF NOT EXISTS analisis_soal (
+                id_analisis SERIAL PRIMARY KEY,
+                id_guru TEXT NOT NULL,
+                id_mapel INTEGER NOT NULL,
+                id_kelas INTEGER NOT NULL,
+                id_ta_semester INTEGER NOT NULL,
+                jenis_penilaian TEXT NOT NULL,
+                num_questions INTEGER NOT NULL DEFAULT 10,
+                question_keys JSONB NOT NULL DEFAULT '[]'::jsonb,
+                weights JSONB NOT NULL DEFAULT '{}'::jsonb,
+                answers JSONB NOT NULL DEFAULT '{}'::jsonb,
+                analysis_results JSONB NOT NULL DEFAULT '[]'::jsonb,
+                cronbach_alpha REAL,
+                sem_value REAL,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY (id_guru) REFERENCES Guru(id_guru),
+                FOREIGN KEY (id_mapel) REFERENCES MataPelajaran(id_mapel),
+                FOREIGN KEY (id_kelas) REFERENCES Kelas(id_kelas),
+                FOREIGN KEY (id_ta_semester) REFERENCES TahunAjaranSemester(id_ta_semester),
+                UNIQUE(id_guru, id_mapel, id_kelas, id_ta_semester, jenis_penilaian)
+            )
+        `, [], (err) => {
+            if (err) {
+                analisisSoalTablePromise = null;
+                return reject(err);
+            }
+            db.run(
+                `CREATE INDEX IF NOT EXISTS idx_analisis_soal_lookup ON analisis_soal(id_guru, id_mapel, id_kelas, id_ta_semester)`,
+                [],
+                (idxErr) => {
+                    if (idxErr) {
+                        console.warn('Warning creating idx_analisis_soal_lookup:', idxErr.message);
+                    }
+                    analisisSoalTableReady = true;
+                    resolve();
+                }
+            );
+        });
+    });
+
+    return analisisSoalTablePromise;
+}
+
+function parseJsonField(val, fallback) {
+    if (val === null || val === undefined) return fallback;
+    if (typeof val === 'string') {
+        try {
+            return JSON.parse(val);
+        } catch (e) {
+            return fallback;
+        }
+    }
+    return val;
+}
+
+exports.getAnalisisSoal = async (req, res) => {
+    const { id_guru, id_mapel, id_kelas, id_ta_semester, jenis_penilaian } = req.params;
+    const mapelId = parseInt(id_mapel, 10);
+    const kelasId = parseInt(id_kelas, 10);
+    const taId = parseInt(id_ta_semester, 10);
+    const jenisKey = String(jenis_penilaian || '').trim();
+
+    if (!id_guru || !Number.isInteger(mapelId) || !Number.isInteger(kelasId) || !Number.isInteger(taId) || !jenisKey) {
+        return res.status(400).json({ success: false, message: 'Parameter analisis soal tidak lengkap atau tidak valid' });
+    }
+
+    const db = getDb();
+    try {
+        await ensureAnalisisSoalTable(db);
+        db.get(
+            `SELECT id_analisis, id_guru, id_mapel, id_kelas, id_ta_semester, jenis_penilaian,
+                    num_questions, question_keys, weights, answers, analysis_results,
+                    cronbach_alpha, sem_value, updated_at
+             FROM analisis_soal
+             WHERE id_guru = ? AND id_mapel = ? AND id_kelas = ? AND id_ta_semester = ? AND jenis_penilaian = ?`,
+            [String(id_guru), mapelId, kelasId, taId, jenisKey],
+            (err, row) => {
+                if (err) return res.status(500).json({ success: false, message: err.message });
+                if (!row) {
+                    return res.json({ success: true, data: null });
+                }
+                res.json({
+                    success: true,
+                    data: {
+                        id_analisis: row.id_analisis,
+                        id_guru: row.id_guru,
+                        id_mapel: row.id_mapel,
+                        id_kelas: row.id_kelas,
+                        id_ta_semester: row.id_ta_semester,
+                        jenis_penilaian: row.jenis_penilaian,
+                        num_questions: row.num_questions,
+                        question_keys: parseJsonField(row.question_keys, []),
+                        weights: parseJsonField(row.weights, {}),
+                        answers: parseJsonField(row.answers, {}),
+                        analysis_results: parseJsonField(row.analysis_results, []),
+                        cronbach_alpha: row.cronbach_alpha,
+                        sem_value: row.sem_value,
+                        updated_at: row.updated_at
+                    }
+                });
+            }
+        );
+    } catch (err) {
+        res.status(500).json({ success: false, message: err.message });
+    }
+};
+
+exports.saveAnalisisSoal = async (req, res) => {
+    const {
+        id_guru,
+        id_mapel,
+        id_kelas,
+        id_ta_semester,
+        jenis_penilaian,
+        num_questions,
+        question_keys,
+        weights,
+        answers,
+        analysis_results,
+        cronbach_alpha,
+        sem_value
+    } = req.body || {};
+
+    const mapelId = parseInt(id_mapel, 10);
+    const kelasId = parseInt(id_kelas, 10);
+    const taId = parseInt(id_ta_semester, 10);
+    const jenisKey = String(jenis_penilaian || '').trim();
+
+    if (!id_guru || String(id_guru).trim() === '' || !Number.isInteger(mapelId) || !Number.isInteger(kelasId) || !Number.isInteger(taId) || !jenisKey) {
+        return res.status(400).json({
+            success: false,
+            message: 'id_guru, id_mapel, id_kelas, id_ta_semester, dan jenis_penilaian wajib diisi'
+        });
+    }
+
+    const normalizedQuestionKeys = Array.isArray(question_keys) ? question_keys : [];
+    const normalizedWeights = (weights && typeof weights === 'object' && !Array.isArray(weights)) ? weights : {};
+    const normalizedAnswers = (answers && typeof answers === 'object' && !Array.isArray(answers)) ? answers : {};
+    const normalizedResults = Array.isArray(analysis_results) ? analysis_results : [];
+
+    const parsedNumQuestions = parseInt(num_questions, 10);
+    const safeNumQuestions = Number.isInteger(parsedNumQuestions) && parsedNumQuestions > 0
+        ? parsedNumQuestions
+        : (normalizedQuestionKeys.length > 0 ? normalizedQuestionKeys.length : 10);
+
+    const safeAlpha = (cronbach_alpha !== null && cronbach_alpha !== undefined && cronbach_alpha !== '' && Number.isFinite(Number(cronbach_alpha)))
+        ? Number(cronbach_alpha)
+        : null;
+    const safeSem = (sem_value !== null && sem_value !== undefined && sem_value !== '' && Number.isFinite(Number(sem_value)))
+        ? Number(sem_value)
+        : null;
+
+    const db = getDb();
+    try {
+        await ensureAnalisisSoalTable(db);
+        db.get(
+            `INSERT INTO analisis_soal (
+                id_guru, id_mapel, id_kelas, id_ta_semester, jenis_penilaian,
+                num_questions, question_keys, weights, answers, analysis_results,
+                cronbach_alpha, sem_value, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb, ?, ?, CURRENT_TIMESTAMP)
+            ON CONFLICT (id_guru, id_mapel, id_kelas, id_ta_semester, jenis_penilaian)
+            DO UPDATE SET
+                num_questions = EXCLUDED.num_questions,
+                question_keys = EXCLUDED.question_keys,
+                weights = EXCLUDED.weights,
+                answers = EXCLUDED.answers,
+                analysis_results = EXCLUDED.analysis_results,
+                cronbach_alpha = EXCLUDED.cronbach_alpha,
+                sem_value = EXCLUDED.sem_value,
+                updated_at = CURRENT_TIMESTAMP
+            RETURNING id_analisis, updated_at`,
+            [
+                String(id_guru),
+                mapelId,
+                kelasId,
+                taId,
+                jenisKey,
+                safeNumQuestions,
+                JSON.stringify(normalizedQuestionKeys),
+                JSON.stringify(normalizedWeights),
+                JSON.stringify(normalizedAnswers),
+                JSON.stringify(normalizedResults),
+                safeAlpha,
+                safeSem
+            ],
+            (err, row) => {
+                if (err) return res.status(500).json({ success: false, message: err.message });
+                res.status(200).json({
+                    success: true,
+                    message: 'Data analisis soal berhasil disimpan',
+                    id_analisis: row ? row.id_analisis : null,
+                    updated_at: row ? row.updated_at : new Date().toISOString()
+                });
+            }
+        );
+    } catch (err) {
+        res.status(500).json({ success: false, message: err.message });
+    }
+};
+
+exports.deleteAnalisisSoal = async (req, res) => {
+    const { id_guru, id_mapel, id_kelas, id_ta_semester, jenis_penilaian } = req.params;
+    const mapelId = parseInt(id_mapel, 10);
+    const kelasId = parseInt(id_kelas, 10);
+    const taId = parseInt(id_ta_semester, 10);
+    const jenisKey = String(jenis_penilaian || '').trim();
+
+    if (!id_guru || !Number.isInteger(mapelId) || !Number.isInteger(kelasId) || !Number.isInteger(taId) || !jenisKey) {
+        return res.status(400).json({ success: false, message: 'Parameter analisis soal tidak lengkap atau tidak valid' });
+    }
+
+    const db = getDb();
+    try {
+        await ensureAnalisisSoalTable(db);
+        db.run(
+            `DELETE FROM analisis_soal
+             WHERE id_guru = ? AND id_mapel = ? AND id_kelas = ? AND id_ta_semester = ? AND jenis_penilaian = ?`,
+            [String(id_guru), mapelId, kelasId, taId, jenisKey],
+            function(err) {
+                if (err) return res.status(500).json({ success: false, message: err.message });
+                res.json({
+                    success: true,
+                    message: 'Data analisis soal berhasil dihapus',
+                    changes: this ? this.changes : 0
+                });
+            }
+        );
+    } catch (err) {
+        res.status(500).json({ success: false, message: err.message });
+    }
+};

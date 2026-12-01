@@ -265,6 +265,29 @@ exports.exportGradeTemplate = async (req, res) => {
         if (tpColumns.length === 0) {
             tpColumns = ['TP 1', 'TP 2', 'TP 3']; // Default 3 TP
         }
+
+        // Load existing grades so template pre-fills saved values (supports partial/remedial workflow)
+        const existingGradesRows = await new Promise((resolve, reject) => {
+            db.all(
+                `SELECT id_siswa, jenis_nilai, urutan_tp, nilai
+                 FROM nilai
+                 WHERE id_guru = ? AND id_mapel = ? AND id_kelas = ? AND id_ta_semester = ?`,
+                [id_guru, id_mapel, id_kelas, id_ta_semester],
+                (err, rows) => {
+                    if (err) reject(err);
+                    else resolve(rows || []);
+                }
+            );
+        });
+
+        const existingGradesMap = {};
+        existingGradesRows.forEach(g => {
+            if (g.jenis_nilai === 'TP' && g.urutan_tp !== null && g.urutan_tp !== undefined) {
+                existingGradesMap[`${g.id_siswa}_TP${g.urutan_tp}`] = g.nilai;
+            } else if (g.jenis_nilai === 'UAS') {
+                existingGradesMap[`${g.id_siswa}_UAS`] = g.nilai;
+            }
+        });
         
         // 4. Create Excel workbook
         const workbook = new ExcelJS.Workbook();
@@ -322,10 +345,12 @@ exports.exportGradeTemplate = async (req, res) => {
             const row = worksheet.getRow(rowNum);
             
             const rowValues = [student.id_siswa, student.nama_siswa];
-            tpColumns.forEach(() => {
-                rowValues.push(''); // Empty cells for TP
+            tpColumns.forEach((_, tpIdx) => {
+                const existingTp = existingGradesMap[`${student.id_siswa}_TP${tpIdx + 1}`];
+                rowValues.push(existingTp !== undefined && existingTp !== null ? Number(existingTp) : '');
             });
-            rowValues.push(''); // Empty UAS
+            const existingUas = existingGradesMap[`${student.id_siswa}_UAS`];
+            rowValues.push(existingUas !== undefined && existingUas !== null ? Number(existingUas) : '');
             
             // Formula for Nilai Akhir
             const tpStartCol = 3;

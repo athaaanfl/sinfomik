@@ -406,4 +406,31 @@ export const getPenugasanByGuruMapelKelas = async (id_guru, id_mapel, id_kelas, 
   return fetchData(`${API_BASE_URL}/api/guru/penugasan/${id_guru}/${id_mapel}/${id_kelas}/${id_ta_semester}`);
 };
 
+// --- API untuk Persistensi Analisis Soal ---
+export const getAnalisisSoal = async (id_guru, id_mapel, id_kelas, id_ta_semester, jenis_penilaian) => {
+  if (!id_guru || !id_mapel || !id_kelas || !id_ta_semester || !jenis_penilaian) {
+    throw new Error("Semua parameter diperlukan untuk mengambil data analisis soal.");
+  }
+  return fetchData(
+    `${API_BASE_URL}/api/guru/analisis-soal/${id_guru}/${id_mapel}/${id_kelas}/${id_ta_semester}/${encodeURIComponent(jenis_penilaian)}`
+  );
+};
+
+export const saveAnalisisSoal = async (payload) => {
+  return fetchData(`${API_BASE_URL}/api/guru/analisis-soal`, {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  });
+};
+
+export const deleteAnalisisSoal = async (id_guru, id_mapel, id_kelas, id_ta_semester, jenis_penilaian) => {
+  if (!id_guru || !id_mapel || !id_kelas || !id_ta_semester || !jenis_penilaian) {
+    throw new Error("Semua parameter diperlukan untuk menghapus data analisis soal.");
+  }
+  return fetchData(
+    `${API_BASE_URL}/api/guru/analisis-soal/${id_guru}/${id_mapel}/${id_kelas}/${id_ta_semester}/${encodeURIComponent(jenis_penilaian)}`,
+    { method: 'DELETE' }
+  );
+};
+
 

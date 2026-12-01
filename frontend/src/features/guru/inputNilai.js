@@ -1,5 +1,5 @@
 // frontend/src/features/guru/inputNilai.js
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import * as guruApi from '../../api/guru';
 import Button from '../../components/Button';
 import Table from '../../components/Table';
@@ -12,6 +12,47 @@ import StatusMessage from '../../components/StatusMessage';
 import EmptyState from '../../components/EmptyState';
 import { useToast } from '../../context/ToastContext';
 
+const isEmptyGrade = (v) => v === undefined || v === null || v === '';
+
+const areGradeValuesEqual = (a, b) => {
+  if (isEmptyGrade(a) && isEmptyGrade(b)) return true;
+  if (isEmptyGrade(a) || isEmptyGrade(b)) return false;
+  const numA = parseFloat(a);
+  const numB = parseFloat(b);
+  if (!Number.isNaN(numA) && !Number.isNaN(numB)) {
+    return Math.abs(numA - numB) < 1e-6;
+  }
+  return String(a) === String(b);
+};
+
+const safeReadStorage = (key) => {
+  if (!key || typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(key);
+    return raw ? JSON.parse(raw) : null;
+  } catch (e) {
+    return null;
+  }
+};
+
+const safeWriteStorage = (key, value) => {
+  if (!key || typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(key, JSON.stringify(value));
+  } catch (e) {
+    console.warn('Gagal menyimpan draft nilai ke localStorage:', e);
+  }
+};
+
+const safeRemoveStorage = (key) => {
+  if (!key || typeof window === 'undefined') return;
+  try {
+    window.localStorage.removeItem(key);
+  } catch (e) {
+    console.warn('Gagal menghapus draft nilai dari localStorage:', e);
+  }
+};
+
 const InputNilai = ({ activeTASemester, userId }) => {
   const [assignments, setAssignments] = useState([]);
   const [selectedAssignment, setSelectedAssignment] = useState('');
@@ -20,11 +61,14 @@ const InputNilai = ({ activeTASemester, userId }) => {
   const [tpDescriptions, setTpDescriptions] = useState({});
   const [isLoadingTp, setIsLoadingTp] = useState(false);
   const [gradesInput, setGradesInput] = useState({});
+  const [savedGrades, setSavedGrades] = useState({});
   const [kkm, setKkm] = useState({ UAS: 75, FINAL: 75 });
   const [showKkmSettings, setShowKkmSettings] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [isExporting, setIsExporting] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [savingStudentId, setSavingStudentId] = useState(null);
   
   const { toast } = useToast();
   const [isImporting, setIsImporting] = useState(false);
@@ -33,6 +77,41 @@ const InputNilai = ({ activeTASemester, userId }) => {
   const [manualTpList, setManualTpList] = useState([]);
   const [errorDetails, setErrorDetails] = useState([]);
   const [showErrorDetails, setShowErrorDetails] = useState(false);
+
+  const selectedAssignmentRef = useRef('');
+  selectedAssignmentRef.current = selectedAssignment;
+
+  const getSelectedAssignmentStorageKey = useCallback(() => {
+    if (!userId || !activeTASemester?.id_ta_semester) return null;
+    return `sinfomik_input_nilai_selected_${userId}_${activeTASemester.id_ta_semester}`;
+  }, [userId, activeTASemester?.id_ta_semester]);
+
+  const getDraftStorageKey = useCallback((assignment = selectedAssignment) => {
+    if (!userId || !activeTASemester?.id_ta_semester || !assignment) return null;
+    return `sinfomik_input_nilai_draft_${userId}_${activeTASemester.id_ta_semester}_${assignment}`;
+  }, [userId, activeTASemester?.id_ta_semester, selectedAssignment]);
+
+  const syncDraftToStorage = useCallback((assignmentKey, currentGrades, baselineGrades) => {
+    const draftKey = getDraftStorageKey(assignmentKey);
+    if (!draftKey) return;
+
+    const draftGrades = {};
+    Object.keys(currentGrades || {}).forEach(k => {
+      const val = currentGrades[k];
+      if (!isEmptyGrade(val) && !Number.isNaN(parseFloat(val)) && !areGradeValuesEqual(val, baselineGrades?.[k])) {
+        draftGrades[k] = val;
+      }
+    });
+
+    if (Object.keys(draftGrades).length > 0) {
+      safeWriteStorage(draftKey, {
+        grades: draftGrades,
+        updatedAt: new Date().toISOString()
+      });
+    } else {
+      safeRemoveStorage(draftKey);
+    }
+  }, [getDraftStorageKey]);
 
   const fetchData = useCallback(async () => {
     setLoading(true);
@@ -45,19 +124,33 @@ const InputNilai = ({ activeTASemester, userId }) => {
       const assignmentsData = await guruApi.getGuruAssignments(userId, activeTASemester.id_ta_semester);
       setAssignments(assignmentsData);
 
-      if (assignmentsData.length > 0 && !selectedAssignment) {
-        setSelectedAssignment(`${assignmentsData[0].id_kelas}-${assignmentsData[0].id_mapel}`);
+      if (assignmentsData.length > 0 && !selectedAssignmentRef.current) {
+        const savedKey = getSelectedAssignmentStorageKey();
+        const savedSelection = safeReadStorage(savedKey);
+        const validSaved = savedSelection && assignmentsData.some(
+          a => `${a.id_kelas}-${a.id_mapel}` === savedSelection
+        );
+        setSelectedAssignment(
+          validSaved ? savedSelection : `${assignmentsData[0].id_kelas}-${assignmentsData[0].id_mapel}`
+        );
       }
     } catch (err) {
       setError(err.message);
     } finally {
       setLoading(false);
     }
-  }, [activeTASemester, userId, selectedAssignment]);
+  }, [activeTASemester, userId, getSelectedAssignmentStorageKey]);
 
   useEffect(() => {
     fetchData();
   }, [fetchData]);
+
+  useEffect(() => {
+    const savedKey = getSelectedAssignmentStorageKey();
+    if (savedKey && selectedAssignment) {
+      safeWriteStorage(savedKey, selectedAssignment);
+    }
+  }, [selectedAssignment, getSelectedAssignmentStorageKey]);
 
   useEffect(() => {
     const fetchStudents = async () => {
@@ -74,12 +167,13 @@ const InputNilai = ({ activeTASemester, userId }) => {
           setStudentsInClass(sortedStudents);
           
           setGradesInput({});
+          setSavedGrades({});
           setTpColumns([1]);
           setTpDescriptions({});
           
           await loadTpFromAtp(mapelId, kelasId);
           await loadKkmFromDatabase(mapelId, kelasId);
-          await loadExistingGrades(kelasId, mapelId);
+          await loadExistingGrades(kelasId, mapelId, selectedAssignment);
         } catch (err) {
           setError(err.message);
           setStudentsInClass([]);
@@ -87,6 +181,7 @@ const InputNilai = ({ activeTASemester, userId }) => {
       } else {
         setStudentsInClass([]);
         setGradesInput({});
+        setSavedGrades({});
         setTpColumns([1]);
         setTpDescriptions({});
       }
@@ -94,25 +189,41 @@ const InputNilai = ({ activeTASemester, userId }) => {
     fetchStudents();
   }, [selectedAssignment, activeTASemester]);
 
-  const loadExistingGrades = async (kelasId, mapelId) => {
+  const loadExistingGrades = async (kelasId, mapelId, assignmentKey = selectedAssignment) => {
     try {
       const existingGrades = await guruApi.getGradesByAssignment(userId, mapelId, kelasId, activeTASemester.id_ta_semester);
-      
-      if (!existingGrades || existingGrades.length === 0) {
-        return;
-      }
-      
       const gradesData = {};
       
-      existingGrades.forEach(grade => {
-        if (grade.jenis_nilai === 'TP') {
-          gradesData[`${grade.id_siswa}_TP${grade.urutan_tp}`] = grade.nilai;
-        } else if (grade.jenis_nilai === 'UAS') {
-          gradesData[`${grade.id_siswa}_UAS`] = grade.nilai;
-        }
-      });
+      if (Array.isArray(existingGrades) && existingGrades.length > 0) {
+        existingGrades.forEach(grade => {
+          if (grade.jenis_nilai === 'TP') {
+            gradesData[`${grade.id_siswa}_TP${grade.urutan_tp}`] = grade.nilai;
+          } else if (grade.jenis_nilai === 'UAS') {
+            gradesData[`${grade.id_siswa}_UAS`] = grade.nilai;
+          }
+        });
+      }
       
-      setGradesInput(gradesData);
+      setSavedGrades(gradesData);
+
+      // Merge unsaved local draft entries (survives menu switches / page refresh)
+      const draftKey = getDraftStorageKey(assignmentKey);
+      const draftObj = safeReadStorage(draftKey);
+      const validDraftGrades = {};
+      if (draftObj && draftObj.grades && typeof draftObj.grades === 'object') {
+        Object.entries(draftObj.grades).forEach(([k, val]) => {
+          if (!isEmptyGrade(val) && !Number.isNaN(parseFloat(val)) && !areGradeValuesEqual(val, gradesData[k])) {
+            validDraftGrades[k] = val;
+          }
+        });
+      }
+
+      if (Object.keys(validDraftGrades).length > 0) {
+        setGradesInput({ ...gradesData, ...validDraftGrades });
+      } else {
+        setGradesInput(gradesData);
+        if (draftKey) safeRemoveStorage(draftKey);
+      }
     } catch (err) {
       console.log('Error loading existing grades:', err.message);
     }
@@ -332,11 +443,12 @@ const InputNilai = ({ activeTASemester, userId }) => {
     
     const newGradesInput = { ...gradesInput };
     Object.keys(newGradesInput).forEach(key => {
-      if (key.includes(`_TP${tpNumber}`)) {
+      if (key.endsWith(`_TP${tpNumber}`)) {
         delete newGradesInput[key];
       }
     });
     setGradesInput(newGradesInput);
+    syncDraftToStorage(selectedAssignment, newGradesInput, savedGrades);
 
     const newKkm = { ...kkm };
     delete newKkm[`TP${tpNumber}`];
@@ -410,7 +522,7 @@ const InputNilai = ({ activeTASemester, userId }) => {
   };
 
   const isBelowKkm = (column, value) => {
-    if (!value || value === '' || isNaN(parseFloat(value))) return false;
+    if (isEmptyGrade(value) || isNaN(parseFloat(value))) return false;
     const gradeValue = parseFloat(value);
     const kkmValue = kkm[column];
     if (kkmValue === '' || kkmValue === undefined || kkmValue === null) return false;
@@ -423,12 +535,85 @@ const InputNilai = ({ activeTASemester, userId }) => {
     return parseFloat(finalGrade) < kkm.FINAL;
   };
 
+  const isCellSavableDirty = useCallback((key) => {
+    const val = gradesInput[key];
+    return !isEmptyGrade(val) && !Number.isNaN(parseFloat(val)) && !areGradeValuesEqual(val, savedGrades[key]);
+  }, [gradesInput, savedGrades]);
+
+  const getSavableDirtyEntriesForStudents = useCallback((studentsList) => {
+    if (!selectedAssignment || !activeTASemester) return [];
+    const [kelasId, mapelId] = selectedAssignment.split('-').map(Number);
+    const entries = [];
+
+    (studentsList || []).forEach(student => {
+      tpColumns.forEach(tpNum => {
+        const key = `${student.id_siswa}_TP${tpNum}`;
+        const gradeValue = gradesInput[key];
+        if (!isEmptyGrade(gradeValue) && !Number.isNaN(parseFloat(gradeValue)) && !areGradeValuesEqual(gradeValue, savedGrades[key])) {
+          entries.push({
+            key,
+            student,
+            jenisLabel: `TP ${tpNum}`,
+            payload: {
+              id_siswa: student.id_siswa,
+              id_guru: userId,
+              id_mapel: mapelId,
+              id_kelas: kelasId,
+              id_ta_semester: activeTASemester.id_ta_semester,
+              jenis_nilai: 'TP',
+              urutan_tp: tpNum,
+              nilai: parseFloat(gradeValue),
+              keterangan: `TP ${tpNum}`
+            }
+          });
+        }
+      });
+
+      const uasKey = `${student.id_siswa}_UAS`;
+      const uasValue = gradesInput[uasKey];
+      if (!isEmptyGrade(uasValue) && !Number.isNaN(parseFloat(uasValue)) && !areGradeValuesEqual(uasValue, savedGrades[uasKey])) {
+        entries.push({
+          key: uasKey,
+          student,
+          jenisLabel: 'UAS',
+          payload: {
+            id_siswa: student.id_siswa,
+            id_guru: userId,
+            id_mapel: mapelId,
+            id_kelas: kelasId,
+            id_ta_semester: activeTASemester.id_ta_semester,
+            jenis_nilai: 'UAS',
+            urutan_tp: null,
+            nilai: parseFloat(uasValue),
+            keterangan: 'UAS'
+          }
+        });
+      }
+    });
+
+    return entries;
+  }, [selectedAssignment, activeTASemester, tpColumns, gradesInput, savedGrades, userId]);
+
+  const dirtyEntries = useMemo(
+    () => getSavableDirtyEntriesForStudents(studentsInClass),
+    [getSavableDirtyEntriesForStudents, studentsInClass]
+  );
+
+  const handleDiscardDraft = () => {
+    setGradesInput({ ...savedGrades });
+    const draftKey = getDraftStorageKey(selectedAssignment);
+    if (draftKey) safeRemoveStorage(draftKey);
+    toast.info('Perubahan yang belum disimpan dibatalkan.');
+  };
+
   const handleGradeChange = (studentId, column, value) => {
     if (value === '' || (!isNaN(parseFloat(value)) && parseFloat(value) >= 0 && parseFloat(value) <= 100)) {
-      setGradesInput(prev => ({
-        ...prev,
-        [`${studentId}_${column}`]: value
-      }));
+      const key = `${studentId}_${column}`;
+      setGradesInput(prev => {
+        const next = { ...prev, [key]: value };
+        syncDraftToStorage(selectedAssignment, next, savedGrades);
+        return next;
+      });
     }
   };
 
@@ -464,132 +649,131 @@ const InputNilai = ({ activeTASemester, userId }) => {
     return '-';
   };
 
+  const handleSaveStudentRow = async (student) => {
+    if (!selectedAssignment || !activeTASemester) return;
+    const rowEntries = getSavableDirtyEntriesForStudents([student]);
+
+    if (rowEntries.length === 0) {
+      toast.info(`Tidak ada perubahan nilai untuk ${student.nama_siswa}.`);
+      return;
+    }
+
+    setSavingStudentId(student.id_siswa);
+    try {
+      const results = await Promise.allSettled(
+        rowEntries.map(entry => guruApi.addOrUpdateNewGrade(entry.payload))
+      );
+
+      const nextSaved = { ...savedGrades };
+      const errors = [];
+      let successful = 0;
+
+      results.forEach((res, idx) => {
+        const entry = rowEntries[idx];
+        if (res.status === 'fulfilled') {
+          nextSaved[entry.key] = entry.payload.nilai;
+          successful++;
+        } else {
+          errors.push({
+            siswa: entry.student.nama_siswa,
+            nisn: entry.student.id_siswa,
+            jenis: entry.jenisLabel,
+            nilai: entry.payload.nilai,
+            error: res.reason?.message || res.reason || 'Unknown error'
+          });
+        }
+      });
+
+      setSavedGrades(nextSaved);
+      syncDraftToStorage(selectedAssignment, gradesInput, nextSaved);
+
+      if (successful > 0 && errors.length === 0) {
+        setErrorDetails([]);
+        setShowErrorDetails(false);
+        toast.success(`Nilai ${student.nama_siswa} (${successful} kolom) berhasil disimpan!`);
+      } else if (successful > 0 && errors.length > 0) {
+        setErrorDetails(errors);
+        setShowErrorDetails(true);
+        toast.warning(`${successful} nilai ${student.nama_siswa} tersimpan, ${errors.length} gagal.`);
+      } else {
+        setErrorDetails(errors);
+        setShowErrorDetails(true);
+        toast.error(`Gagal menyimpan nilai ${student.nama_siswa}.`);
+      }
+    } catch (err) {
+      toast.error(`Gagal menyimpan nilai ${student.nama_siswa}: ${err.message}`);
+    } finally {
+      setSavingStudentId(null);
+    }
+  };
+
   const handleSubmitGrades = async (e) => {
-    e.preventDefault();
+    if (e && e.preventDefault) e.preventDefault();
     
     if (!selectedAssignment || !activeTASemester || studentsInClass.length === 0) {
       toast.error('Harap pilih kelas/mapel dan pastikan ada siswa.');
       return;
     }
 
-    const [kelasId, mapelId] = selectedAssignment.split('-').map(Number);
+    if (dirtyEntries.length === 0) {
+      toast.info('Semua nilai sudah tersimpan, tidak ada perubahan baru.');
+      setErrorDetails([]);
+      setShowErrorDetails(false);
+      return;
+    }
 
-    const gradePromises = [];
-    
-    studentsInClass.forEach(student => {
-      tpColumns.forEach(tpNum => {
-        const gradeValue = gradesInput[`${student.id_siswa}_TP${tpNum}`];
-        if (gradeValue !== undefined && gradeValue !== null && gradeValue !== '') {
-          gradePromises.push(
-            guruApi.addOrUpdateNewGrade({
-              id_siswa: student.id_siswa,
-              id_guru: userId,
-              id_mapel: mapelId,
-              id_kelas: kelasId,
-              id_ta_semester: activeTASemester.id_ta_semester,
-              jenis_nilai: 'TP',
-              urutan_tp: tpNum,
-              nilai: parseFloat(gradeValue),
-              keterangan: `TP ${tpNum}`
-            })
-          );
+    const [kelasId, mapelId] = selectedAssignment.split('-').map(Number);
+    setIsSubmitting(true);
+
+    try {
+      const results = await Promise.allSettled(
+        dirtyEntries.map(entry => guruApi.addOrUpdateNewGrade(entry.payload))
+      );
+
+      const nextSaved = { ...savedGrades };
+      const errors = [];
+      let successful = 0;
+
+      results.forEach((res, idx) => {
+        const entry = dirtyEntries[idx];
+        if (res.status === 'fulfilled') {
+          nextSaved[entry.key] = entry.payload.nilai;
+          successful++;
+        } else {
+          errors.push({
+            siswa: entry.student.nama_siswa,
+            nisn: entry.student.id_siswa,
+            jenis: entry.jenisLabel,
+            nilai: entry.payload.nilai,
+            error: res.reason?.message || res.reason || 'Unknown error'
+          });
         }
       });
 
-      const uasValue = gradesInput[`${student.id_siswa}_UAS`];
-      if (uasValue !== undefined && uasValue !== null && uasValue !== '') {
-        gradePromises.push(
-          guruApi.addOrUpdateNewGrade({
-            id_siswa: student.id_siswa,
-            id_guru: userId,
-            id_mapel: mapelId,
-            id_kelas: kelasId,
-            id_ta_semester: activeTASemester.id_ta_semester,
-            jenis_nilai: 'UAS',
-            urutan_tp: null,
-            nilai: parseFloat(uasValue),
-            keterangan: 'UAS'
-          })
-        );
-      }
-    });
+      // Remove successfully saved keys from draft before refreshing from server
+      syncDraftToStorage(selectedAssignment, gradesInput, nextSaved);
 
-    try {
-      // Use allSettled to wait for ALL requests and track results properly
-      const results = await Promise.allSettled(gradePromises);
-      
-      const successful = results.filter(r => r.status === 'fulfilled').length;
-      const failed = results.filter(r => r.status === 'rejected').length;
-      
-      if (successful > 0 && failed === 0) {
-        // Semua sukses
+      if (successful > 0 && errors.length === 0) {
         setErrorDetails([]);
         setShowErrorDetails(false);
-        
-        // ✅ FIX: Re-fetch data dari server untuk update UI
-        await loadExistingGrades(kelasId, mapelId);
-        
-        toast.success(`Berhasil menyimpan ${successful} nilai!`);
-      } else if (successful > 0 && failed > 0) {
-        // Sebagian sukses, sebagian gagal - WARNING
-        toast.warning(`${successful} nilai berhasil, ${failed} nilai gagal. Lihat detail error di bawah.`);
-        
-        // Collect detailed error information
-        const errors = [];
-        let gradeIndex = 0;
-        
-        studentsInClass.forEach(student => {
-          tpColumns.forEach(tpNum => {
-            const gradeValue = gradesInput[`${student.id_siswa}_TP${tpNum}`];
-            if (gradeValue !== undefined && gradeValue !== null && gradeValue !== '') {
-              if (results[gradeIndex]?.status === 'rejected') {
-                errors.push({
-                  siswa: student.nama_siswa,
-                  nisn: student.id_siswa,
-                  jenis: `TP ${tpNum}`,
-                  nilai: gradeValue,
-                  error: results[gradeIndex].reason?.message || results[gradeIndex].reason || 'Unknown error'
-                });
-              }
-              gradeIndex++;
-            }
-          });
-          
-          const uasValue = gradesInput[`${student.id_siswa}_UAS`];
-          if (uasValue !== undefined && uasValue !== null && uasValue !== '') {
-            if (results[gradeIndex]?.status === 'rejected') {
-              errors.push({
-                siswa: student.nama_siswa,
-                nisn: student.id_siswa,
-                jenis: 'UAS',
-                nilai: uasValue,
-                error: results[gradeIndex].reason?.message || results[gradeIndex].reason || 'Unknown error'
-              });
-            }
-            gradeIndex++;
-          }
-        });
-        
+        await loadExistingGrades(kelasId, mapelId, selectedAssignment);
+        toast.success(`Berhasil menyimpan ${successful} perubahan nilai!`);
+      } else if (successful > 0 && errors.length > 0) {
         setErrorDetails(errors);
         setShowErrorDetails(true);
-        
-        // Re-fetch untuk update yang berhasil
-        await loadExistingGrades(kelasId, mapelId);
-      } else if (failed > 0) {
-        // Semua gagal
-        toast.error(`Gagal menyimpan ${failed} nilai. Server tidak merespons atau error.`);
-        setErrorDetails([{ error: 'Semua request gagal. Periksa koneksi atau hubungi admin.' }]);
-        setShowErrorDetails(true);
+        await loadExistingGrades(kelasId, mapelId, selectedAssignment);
+        toast.warning(`${successful} nilai berhasil, ${errors.length} nilai gagal. Lihat detail error di bawah.`);
       } else {
-        // Tidak ada input
-        toast.info('Tidak ada nilai yang diinput atau diubah.');
-        setErrorDetails([]);
-        setShowErrorDetails(false);
+        setErrorDetails(errors.length > 0 ? errors : [{ error: 'Semua request gagal. Periksa koneksi atau hubungi admin.' }]);
+        setShowErrorDetails(true);
+        toast.error(`Gagal menyimpan ${errors.length} nilai. Server tidak merespons atau error.`);
       }
     } catch (err) {
       toast.error(`Terjadi kesalahan umum: ${err.message}`);
       setErrorDetails([{ error: err.message }]);
       setShowErrorDetails(true);
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -979,6 +1163,38 @@ const InputNilai = ({ activeTASemester, userId }) => {
               {studentsInClass.length > 0 ? (
                 <FormSection title={`Input Nilai untuk ${currentAssignment.nama_mapel} di Kelas ${currentAssignment.nama_kelas}`}>
                   <form onSubmit={handleSubmitGrades} className="space-y-4">
+                    {dirtyEntries.length > 0 && (
+                      <div className="p-3.5 bg-amber-50 border border-amber-300 rounded-lg flex flex-wrap items-center justify-between gap-3">
+                        <div className="text-sm text-amber-900 flex items-center gap-2">
+                          <i className="fas fa-edit text-amber-600"></i>
+                          <span>
+                            Ada <strong>{dirtyEntries.length}</strong> perubahan nilai yang belum disimpan ke server (tersimpan otomatis sebagai draft lokal).
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={handleDiscardDraft}
+                            disabled={isSubmitting}
+                          >
+                            Batalkan Perubahan
+                          </Button>
+                          <Button
+                            type="submit"
+                            variant="success"
+                            size="sm"
+                            icon="save"
+                            loading={isSubmitting}
+                            disabled={isSubmitting}
+                          >
+                            Simpan Perubahan ({dirtyEntries.length})
+                          </Button>
+                        </div>
+                      </div>
+                    )}
+
                     <div className="overflow-x-auto">
                       <table className="min-w-full divide-y divide-gray-200">
                         <thead className="bg-gray-50">
@@ -1008,61 +1224,113 @@ const InputNilai = ({ activeTASemester, userId }) => {
                             <th className="px-4 py-3 text-center text-xs font-medium text-gray-700 uppercase tracking-wider">
                               Nilai Akhir
                             </th>
+                            <th className="px-4 py-3 text-center text-xs font-medium text-gray-700 uppercase tracking-wider">
+                              Aksi
+                            </th>
                           </tr>
                         </thead>
                         <tbody className="bg-white divide-y divide-gray-200">
-                          {studentsInClass.map(student => (
-                            <tr key={student.id_siswa} className="hover:bg-gray-50">
-                              <td className="px-4 py-3 whitespace-nowrap text-sm font-medium text-gray-900 sticky left-0 bg-white">
-                                {student.nama_siswa}
-                              </td>
-                              {tpColumns.map(tpNum => (
-                                <td key={`${student.id_siswa}-TP${tpNum}`} className="px-4 py-3 whitespace-nowrap text-center">
-                                  <input
-                                    type="number"
-                                    min="0"
-                                    max="100"
-                                    step="0.01"
-                                    value={gradesInput[`${student.id_siswa}_TP${tpNum}`] || ''}
-                                    onChange={(e) => handleGradeChange(student.id_siswa, `TP${tpNum}`, e.target.value)}
-                                    className={`w-20 px-2 py-1 border rounded text-center text-sm ${
-                                      isBelowKkm(`TP${tpNum}`, gradesInput[`${student.id_siswa}_TP${tpNum}`])
-                                        ? 'border-red-500 bg-red-50'
-                                        : 'border-gray-300 focus:ring-2 focus:ring-indigo-500'
-                                    }`}
-                                    placeholder="0-100"
-                                  />
+                          {studentsInClass.map(student => {
+                            const rowDirtyEntries = getSavableDirtyEntriesForStudents([student]);
+                            const rowDirtyCount = rowDirtyEntries.length;
+                            const hasAnySaved =
+                              tpColumns.some(tpNum => !isEmptyGrade(savedGrades[`${student.id_siswa}_TP${tpNum}`])) ||
+                              !isEmptyGrade(savedGrades[`${student.id_siswa}_UAS`]);
+                            const isSavingRow = savingStudentId === student.id_siswa;
+
+                            return (
+                              <tr key={student.id_siswa} className="hover:bg-gray-50">
+                                <td className="px-4 py-3 whitespace-nowrap text-sm font-medium text-gray-900 sticky left-0 bg-white">
+                                  {student.nama_siswa}
                                 </td>
-                              ))}
-                              <td className="px-4 py-3 whitespace-nowrap text-center">
-                                <input
-                                  type="number"
-                                  min="0"
-                                  max="100"
-                                  step="0.01"
-                                  value={gradesInput[`${student.id_siswa}_UAS`] || ''}
-                                  onChange={(e) => handleGradeChange(student.id_siswa, 'UAS', e.target.value)}
-                                  className={`w-20 px-2 py-1 border rounded text-center text-sm ${
-                                    isBelowKkm('UAS', gradesInput[`${student.id_siswa}_UAS`])
-                                      ? 'border-red-500 bg-red-50'
-                                      : 'border-gray-300 focus:ring-2 focus:ring-indigo-500'
-                                  }`}
-                                  placeholder="0-100"
-                                />
-                              </td>
-                              <td className="px-4 py-3 whitespace-nowrap text-center">
-                                <span className={`inline-flex items-center justify-center w-20 px-3 py-1 rounded-full font-bold text-sm ${
-                                  isFinalGradeBelowKkm(student.id_siswa)
-                                    ? 'bg-red-500 text-white'
-                                    : calculateFinalGrade(student.id_siswa) !== '-'
-                                    ? 'bg-green-500 text-white'
-                                    : 'bg-gray-200 text-gray-600'
-                                }`}>
-                                  {calculateFinalGrade(student.id_siswa)}
-                                </span>
-                              </td>
-                            </tr>
-                          ))}
+                                {tpColumns.map(tpNum => {
+                                  const cellKey = `${student.id_siswa}_TP${tpNum}`;
+                                  const cellVal = gradesInput[cellKey];
+                                  const cellDirty = isCellSavableDirty(cellKey);
+                                  const below = isBelowKkm(`TP${tpNum}`, cellVal);
+
+                                  return (
+                                    <td key={`${student.id_siswa}-TP${tpNum}`} className="px-4 py-3 whitespace-nowrap text-center">
+                                      <input
+                                        type="number"
+                                        min="0"
+                                        max="100"
+                                        step="0.01"
+                                        value={cellVal ?? ''}
+                                        onChange={(e) => handleGradeChange(student.id_siswa, `TP${tpNum}`, e.target.value)}
+                                        className={`w-20 px-2 py-1 border rounded text-center text-sm ${
+                                          below
+                                            ? 'border-red-500 bg-red-50'
+                                            : cellDirty
+                                            ? 'border-amber-400 bg-amber-50 focus:ring-2 focus:ring-amber-400'
+                                            : 'border-gray-300 focus:ring-2 focus:ring-indigo-500'
+                                        }`}
+                                        placeholder="0-100"
+                                      />
+                                    </td>
+                                  );
+                                })}
+                                <td className="px-4 py-3 whitespace-nowrap text-center">
+                                  {(() => {
+                                    const uasKey = `${student.id_siswa}_UAS`;
+                                    const uasVal = gradesInput[uasKey];
+                                    const uasDirty = isCellSavableDirty(uasKey);
+                                    const below = isBelowKkm('UAS', uasVal);
+                                    return (
+                                      <input
+                                        type="number"
+                                        min="0"
+                                        max="100"
+                                        step="0.01"
+                                        value={uasVal ?? ''}
+                                        onChange={(e) => handleGradeChange(student.id_siswa, 'UAS', e.target.value)}
+                                        className={`w-20 px-2 py-1 border rounded text-center text-sm ${
+                                          below
+                                            ? 'border-red-500 bg-red-50'
+                                            : uasDirty
+                                            ? 'border-amber-400 bg-amber-50 focus:ring-2 focus:ring-amber-400'
+                                            : 'border-gray-300 focus:ring-2 focus:ring-indigo-500'
+                                        }`}
+                                        placeholder="0-100"
+                                      />
+                                    );
+                                  })()}
+                                </td>
+                                <td className="px-4 py-3 whitespace-nowrap text-center">
+                                  <span className={`inline-flex items-center justify-center w-20 px-3 py-1 rounded-full font-bold text-sm ${
+                                    isFinalGradeBelowKkm(student.id_siswa)
+                                      ? 'bg-red-500 text-white'
+                                      : calculateFinalGrade(student.id_siswa) !== '-'
+                                      ? 'bg-green-500 text-white'
+                                      : 'bg-gray-200 text-gray-600'
+                                  }`}>
+                                    {calculateFinalGrade(student.id_siswa)}
+                                  </span>
+                                </td>
+                                <td className="px-4 py-3 whitespace-nowrap text-center">
+                                  {rowDirtyCount > 0 ? (
+                                    <Button
+                                      type="button"
+                                      variant="primary"
+                                      size="sm"
+                                      icon="save"
+                                      loading={isSavingRow}
+                                      disabled={isSavingRow || isSubmitting}
+                                      onClick={() => handleSaveStudentRow(student)}
+                                    >
+                                      {isSavingRow ? 'Menyimpan...' : 'Simpan'}
+                                    </Button>
+                                  ) : hasAnySaved ? (
+                                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium bg-green-100 text-green-700">
+                                      <i className="fas fa-check"></i> Tersimpan
+                                    </span>
+                                  ) : (
+                                    <span className="text-xs text-gray-400">-</span>
+                                  )}
+                                </td>
+                              </tr>
+                            );
+                          })}
                         </tbody>
                       </table>
                     </div>
@@ -1071,7 +1339,7 @@ const InputNilai = ({ activeTASemester, userId }) => {
                       <div className="p-3 bg-blue-50 border border-blue-200 rounded-lg">
                         <p className="text-sm text-blue-800">
                           <i className="fas fa-info-circle mr-2"></i>
-                          <strong>Catatan Penting:</strong> Jika ada TP yang tidak digunakan atau tidak diajarkan, <strong>kosongkan saja</strong> kolom nilainya. Jangan isi dengan angka 0 karena akan dihitung dalam rata-rata. Kolom kosong tidak akan mempengaruhi perhitungan nilai akhir.
+                          <strong>Catatan Penting:</strong> Jika ada TP yang tidak digunakan atau tidak diajarkan, <strong>kosongkan saja</strong> kolom nilainya. Jangan isi dengan angka 0 karena akan dihitung dalam rata-rata. Anda juga bisa menginput atau mengedit nilai secara bertahap (termasuk siswa remedial) menggunakan tombol <strong>Simpan</strong> di tiap baris, dan perubahan yang belum disimpan akan tersimpan otomatis sebagai draft lokal saat berpindah menu.
                         </p>
                       </div>
                       
@@ -1085,8 +1353,12 @@ const InputNilai = ({ activeTASemester, userId }) => {
                           variant="success"
                           icon="save"
                           size="lg"
+                          loading={isSubmitting}
+                          disabled={isSubmitting || dirtyEntries.length === 0}
                         >
-                          Simpan Semua Nilai
+                          {dirtyEntries.length > 0
+                            ? `Simpan Perubahan (${dirtyEntries.length} Nilai)`
+                            : 'Semua Nilai Tersimpan'}
                         </Button>
                       </div>
                     </div>

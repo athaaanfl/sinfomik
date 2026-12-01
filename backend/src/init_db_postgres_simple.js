@@ -189,6 +189,28 @@ const createTablesSQL = [
         FOREIGN KEY (id_ta_semester) REFERENCES TahunAjaranSemester(id_ta_semester),
         UNIQUE(id_siswa, id_kelas, id_ta_semester)
     );`,
+
+    `CREATE TABLE IF NOT EXISTS analisis_soal (
+        id_analisis SERIAL PRIMARY KEY,
+        id_guru TEXT NOT NULL,
+        id_mapel INTEGER NOT NULL,
+        id_kelas INTEGER NOT NULL,
+        id_ta_semester INTEGER NOT NULL,
+        jenis_penilaian TEXT NOT NULL,
+        num_questions INTEGER NOT NULL DEFAULT 10,
+        question_keys JSONB NOT NULL DEFAULT '[]'::jsonb,
+        weights JSONB NOT NULL DEFAULT '{}'::jsonb,
+        answers JSONB NOT NULL DEFAULT '{}'::jsonb,
+        analysis_results JSONB NOT NULL DEFAULT '[]'::jsonb,
+        cronbach_alpha REAL,
+        sem_value REAL,
+        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (id_guru) REFERENCES Guru(id_guru),
+        FOREIGN KEY (id_mapel) REFERENCES MataPelajaran(id_mapel),
+        FOREIGN KEY (id_kelas) REFERENCES Kelas(id_kelas),
+        FOREIGN KEY (id_ta_semester) REFERENCES TahunAjaranSemester(id_ta_semester),
+        UNIQUE(id_guru, id_mapel, id_kelas, id_ta_semester, jenis_penilaian)
+    );`,
     
     `CREATE INDEX IF NOT EXISTS idx_nilai_siswa ON Nilai(id_siswa);`,
     `CREATE INDEX IF NOT EXISTS idx_nilai_guru ON Nilai(id_guru);`,
@@ -197,6 +219,7 @@ const createTablesSQL = [
     `CREATE INDEX IF NOT EXISTS idx_nilai_ta_semester ON Nilai(id_ta_semester);`,
     `CREATE INDEX IF NOT EXISTS idx_siswakelas_siswa ON SiswaKelas(id_siswa);`,
     `CREATE INDEX IF NOT EXISTS idx_siswakelas_kelas ON SiswaKelas(id_kelas);`,
+    `CREATE INDEX IF NOT EXISTS idx_analisis_soal_lookup ON analisis_soal(id_guru, id_mapel, id_kelas, id_ta_semester);`,
 ];
 
 async function initDb() {

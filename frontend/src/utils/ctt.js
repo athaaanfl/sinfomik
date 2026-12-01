@@ -85,20 +85,27 @@ export function runCTTAnalysis({
   // Totals used for point-biserial (weighted average as before)
   const totals = (itemKeys === questionKeys) ? studentTotals : (rekapTableData || []).map(r => computeStudentTotalFromAnswers ? computeStudentTotalFromAnswers(r) : null);
 
-  // Prepare arrays per item for variance/cronbach
+  // Prepare arrays per item for variance/cronbach (exclude students with no answers yet)
   const kItems = itemKeys.length;
-  const scoresMatrix = studentMap.map(sm => itemKeys.map(k => (sm.fractions[k] === null ? 0 : sm.fractions[k])));
+  const activeStudentMap = studentMap.filter(sm =>
+    itemKeys.some(k => sm.fractions[k] !== null)
+  );
+  const scoresMatrix = activeStudentMap.map(sm =>
+    itemKeys.map(k => (sm.fractions[k] === null ? 0 : sm.fractions[k]))
+  );
 
   const itemVars = itemKeys.map((k, idx) => varianceArr(scoresMatrix.map(r => r[idx])));
   const totalScores = scoresMatrix.map(r => r.reduce((a,b)=>a+b, 0));
   const varTotal = varianceArr(totalScores);
 
   let alpha = null; let sem = null;
-  if (kItems > 1 && varTotal > 0) {
+  if (kItems > 1 && activeStudentMap.length > 1 && varTotal > 0) {
     const sumItemVars = itemVars.reduce((a,b)=>a+b,0);
     alpha = (kItems / (kItems - 1)) * (1 - (sumItemVars / varTotal));
     const sdTotal = Math.sqrt(varTotal);
-    sem = alpha !== null ? (sdTotal * Math.sqrt(1 - alpha)) : null;
+    sem = (alpha !== null && Number.isFinite(alpha) && alpha <= 1)
+      ? (sdTotal * Math.sqrt(Math.max(0, 1 - alpha)))
+      : null;
   }
 
   for (let ik=0; ik<itemKeys.length; ik++) {

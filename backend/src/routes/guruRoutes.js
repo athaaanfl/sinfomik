@@ -41,4 +41,9 @@ router.delete('/manual-tp/:id_manual_tp', guruController.deleteManualTp);
 // --- Penugasan Route ---
 router.get('/penugasan/:id_guru/:id_mapel/:id_kelas/:id_ta_semester', guruController.getPenugasanByGuruMapelKelas);
 
+// --- Analisis Soal Persistence Routes ---
+router.get('/analisis-soal/:id_guru/:id_mapel/:id_kelas/:id_ta_semester/:jenis_penilaian', guruController.getAnalisisSoal);
+router.post('/analisis-soal', guruController.saveAnalisisSoal);
+router.delete('/analisis-soal/:id_guru/:id_mapel/:id_kelas/:id_ta_semester/:jenis_penilaian', guruController.deleteAnalisisSoal);
+
 module.exports = router;
