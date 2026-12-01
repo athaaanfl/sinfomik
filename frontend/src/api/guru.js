@@ -122,6 +122,15 @@ export const addOrUpdateNewGrade = async (gradeData) => {
   });
 };
 
+// --- API untuk Menghapus Nilai Tersimpan (New TP/UAS Structure) ---
+export const deleteNewGrade = async (gradeData) => {
+  return fetchData(`${API_BASE_URL}/api/guru/grades-new`, {
+    method: 'DELETE',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(gradeData),
+  });
+};
+
 // --- API untuk Mendapatkan Nilai berdasarkan Assignment ---
 export const getGradesByAssignment = async (id_guru, id_mapel, id_kelas, id_ta_semester) => {
   if (!id_guru || !id_mapel || !id_kelas || !id_ta_semester) {

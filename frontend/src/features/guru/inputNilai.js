@@ -77,6 +77,7 @@ const InputNilai = ({ activeTASemester, userId }) => {
   const [manualTpList, setManualTpList] = useState([]);
   const [errorDetails, setErrorDetails] = useState([]);
   const [showErrorDetails, setShowErrorDetails] = useState(false);
+  const [pendingDeleteConfirm, setPendingDeleteConfirm] = useState(null);
 
   const selectedAssignmentRef = useRef('');
   selectedAssignmentRef.current = selectedAssignment;
@@ -98,7 +99,9 @@ const InputNilai = ({ activeTASemester, userId }) => {
     const draftGrades = {};
     Object.keys(currentGrades || {}).forEach(k => {
       const val = currentGrades[k];
-      if (!isEmptyGrade(val) && !Number.isNaN(parseFloat(val)) && !areGradeValuesEqual(val, baselineGrades?.[k])) {
+      if (!isEmptyGrade(baselineGrades?.[k]) && isEmptyGrade(val)) {
+        draftGrades[k] = '';
+      } else if (!isEmptyGrade(val) && !Number.isNaN(parseFloat(val)) && !areGradeValuesEqual(val, baselineGrades?.[k])) {
         draftGrades[k] = val;
       }
     });
@@ -168,6 +171,7 @@ const InputNilai = ({ activeTASemester, userId }) => {
           
           setGradesInput({});
           setSavedGrades({});
+          setPendingDeleteConfirm(null);
           setTpColumns([1]);
           setTpDescriptions({});
           
@@ -212,7 +216,9 @@ const InputNilai = ({ activeTASemester, userId }) => {
       const validDraftGrades = {};
       if (draftObj && draftObj.grades && typeof draftObj.grades === 'object') {
         Object.entries(draftObj.grades).forEach(([k, val]) => {
-          if (!isEmptyGrade(val) && !Number.isNaN(parseFloat(val)) && !areGradeValuesEqual(val, gradesData[k])) {
+          if (isEmptyGrade(val) && !isEmptyGrade(gradesData[k])) {
+            validDraftGrades[k] = '';
+          } else if (!isEmptyGrade(val) && !Number.isNaN(parseFloat(val)) && !areGradeValuesEqual(val, gradesData[k])) {
             validDraftGrades[k] = val;
           }
         });
@@ -540,6 +546,10 @@ const InputNilai = ({ activeTASemester, userId }) => {
     return !isEmptyGrade(val) && !Number.isNaN(parseFloat(val)) && !areGradeValuesEqual(val, savedGrades[key]);
   }, [gradesInput, savedGrades]);
 
+  const isCellPendingDelete = useCallback((key) => {
+    return !isEmptyGrade(savedGrades[key]) && isEmptyGrade(gradesInput[key]);
+  }, [gradesInput, savedGrades]);
+
   const getSavableDirtyEntriesForStudents = useCallback((studentsList) => {
     if (!selectedAssignment || !activeTASemester) return [];
     const [kelasId, mapelId] = selectedAssignment.split('-').map(Number);
@@ -549,8 +559,28 @@ const InputNilai = ({ activeTASemester, userId }) => {
       tpColumns.forEach(tpNum => {
         const key = `${student.id_siswa}_TP${tpNum}`;
         const gradeValue = gradesInput[key];
-        if (!isEmptyGrade(gradeValue) && !Number.isNaN(parseFloat(gradeValue)) && !areGradeValuesEqual(gradeValue, savedGrades[key])) {
+        const savedValue = savedGrades[key];
+
+        if (!isEmptyGrade(savedValue) && isEmptyGrade(gradeValue)) {
           entries.push({
+            action: 'delete',
+            key,
+            student,
+            jenisLabel: `TP ${tpNum}`,
+            previousValue: savedValue,
+            payload: {
+              id_siswa: student.id_siswa,
+              id_guru: userId,
+              id_mapel: mapelId,
+              id_kelas: kelasId,
+              id_ta_semester: activeTASemester.id_ta_semester,
+              jenis_nilai: 'TP',
+              urutan_tp: tpNum
+            }
+          });
+        } else if (!isEmptyGrade(gradeValue) && !Number.isNaN(parseFloat(gradeValue)) && !areGradeValuesEqual(gradeValue, savedValue)) {
+          entries.push({
+            action: 'upsert',
             key,
             student,
             jenisLabel: `TP ${tpNum}`,
@@ -571,8 +601,28 @@ const InputNilai = ({ activeTASemester, userId }) => {
 
       const uasKey = `${student.id_siswa}_UAS`;
       const uasValue = gradesInput[uasKey];
-      if (!isEmptyGrade(uasValue) && !Number.isNaN(parseFloat(uasValue)) && !areGradeValuesEqual(uasValue, savedGrades[uasKey])) {
+      const savedUasValue = savedGrades[uasKey];
+
+      if (!isEmptyGrade(savedUasValue) && isEmptyGrade(uasValue)) {
         entries.push({
+          action: 'delete',
+          key: uasKey,
+          student,
+          jenisLabel: 'UAS',
+          previousValue: savedUasValue,
+          payload: {
+            id_siswa: student.id_siswa,
+            id_guru: userId,
+            id_mapel: mapelId,
+            id_kelas: kelasId,
+            id_ta_semester: activeTASemester.id_ta_semester,
+            jenis_nilai: 'UAS',
+            urutan_tp: null
+          }
+        });
+      } else if (!isEmptyGrade(uasValue) && !Number.isNaN(parseFloat(uasValue)) && !areGradeValuesEqual(uasValue, savedUasValue)) {
+        entries.push({
+          action: 'upsert',
           key: uasKey,
           student,
           jenisLabel: 'UAS',
@@ -599,7 +649,18 @@ const InputNilai = ({ activeTASemester, userId }) => {
     [getSavableDirtyEntriesForStudents, studentsInClass]
   );
 
+  const { dirtyUpsertCount, dirtyDeleteCount } = useMemo(() => {
+    let upsertCount = 0;
+    let deleteCount = 0;
+    dirtyEntries.forEach(entry => {
+      if (entry.action === 'delete') deleteCount++;
+      else upsertCount++;
+    });
+    return { dirtyUpsertCount: upsertCount, dirtyDeleteCount: deleteCount };
+  }, [dirtyEntries]);
+
   const handleDiscardDraft = () => {
+    setPendingDeleteConfirm(null);
     setGradesInput({ ...savedGrades });
     const draftKey = getDraftStorageKey(selectedAssignment);
     if (draftKey) safeRemoveStorage(draftKey);
@@ -649,7 +710,80 @@ const InputNilai = ({ activeTASemester, userId }) => {
     return '-';
   };
 
-  const handleSaveStudentRow = async (student) => {
+  const dispatchGradeEntries = async (entriesToProcess, baselineSaved) => {
+    const results = await Promise.allSettled(
+      entriesToProcess.map(entry =>
+        entry.action === 'delete'
+          ? guruApi.deleteNewGrade(entry.payload)
+          : guruApi.addOrUpdateNewGrade(entry.payload)
+      )
+    );
+
+    const nextSaved = { ...baselineSaved };
+    const errors = [];
+    let savedCount = 0;
+    let deletedCount = 0;
+
+    results.forEach((res, idx) => {
+      const entry = entriesToProcess[idx];
+      if (res.status === 'fulfilled') {
+        if (entry.action === 'delete') {
+          delete nextSaved[entry.key];
+          deletedCount++;
+        } else {
+          nextSaved[entry.key] = entry.payload.nilai;
+          savedCount++;
+        }
+      } else {
+        errors.push({
+          siswa: entry.student.nama_siswa,
+          nisn: entry.student.id_siswa,
+          jenis: entry.jenisLabel,
+          nilai: entry.action === 'delete' ? '(Hapus)' : entry.payload.nilai,
+          error: res.reason?.message || res.reason || 'Unknown error'
+        });
+      }
+    });
+
+    return { nextSaved, savedCount, deletedCount, errors };
+  };
+
+  const executeSaveStudentRow = async (student, rowEntries) => {
+    setSavingStudentId(student.id_siswa);
+    try {
+      const { nextSaved, savedCount, deletedCount, errors } = await dispatchGradeEntries(rowEntries, savedGrades);
+      const processedCount = savedCount + deletedCount;
+
+      setSavedGrades(nextSaved);
+      syncDraftToStorage(selectedAssignment, gradesInput, nextSaved);
+
+      if (processedCount > 0 && errors.length === 0) {
+        setErrorDetails([]);
+        setShowErrorDetails(false);
+        if (savedCount > 0 && deletedCount > 0) {
+          toast.success(`Nilai ${student.nama_siswa}: ${savedCount} disimpan, ${deletedCount} dihapus!`);
+        } else if (deletedCount > 0) {
+          toast.success(`${deletedCount} nilai ${student.nama_siswa} berhasil dihapus!`);
+        } else {
+          toast.success(`Nilai ${student.nama_siswa} (${savedCount} kolom) berhasil disimpan!`);
+        }
+      } else if (processedCount > 0 && errors.length > 0) {
+        setErrorDetails(errors);
+        setShowErrorDetails(true);
+        toast.warning(`${processedCount} perubahan nilai ${student.nama_siswa} diproses, ${errors.length} gagal.`);
+      } else {
+        setErrorDetails(errors);
+        setShowErrorDetails(true);
+        toast.error(`Gagal memproses nilai ${student.nama_siswa}.`);
+      }
+    } catch (err) {
+      toast.error(`Gagal memproses nilai ${student.nama_siswa}: ${err.message}`);
+    } finally {
+      setSavingStudentId(null);
+    }
+  };
+
+  const handleSaveStudentRow = (student) => {
     if (!selectedAssignment || !activeTASemester) return;
     const rowEntries = getSavableDirtyEntriesForStudents([student]);
 
@@ -658,52 +792,52 @@ const InputNilai = ({ activeTASemester, userId }) => {
       return;
     }
 
-    setSavingStudentId(student.id_siswa);
+    if (rowEntries.some(entry => entry.action === 'delete')) {
+      setPendingDeleteConfirm({ mode: 'row', student, entries: rowEntries });
+      return;
+    }
+
+    executeSaveStudentRow(student, rowEntries);
+  };
+
+  const executeSubmitGrades = async (entriesToSubmit) => {
+    const [kelasId, mapelId] = selectedAssignment.split('-').map(Number);
+    setIsSubmitting(true);
+
     try {
-      const results = await Promise.allSettled(
-        rowEntries.map(entry => guruApi.addOrUpdateNewGrade(entry.payload))
-      );
+      const { nextSaved, savedCount, deletedCount, errors } = await dispatchGradeEntries(entriesToSubmit, savedGrades);
+      const processedCount = savedCount + deletedCount;
 
-      const nextSaved = { ...savedGrades };
-      const errors = [];
-      let successful = 0;
-
-      results.forEach((res, idx) => {
-        const entry = rowEntries[idx];
-        if (res.status === 'fulfilled') {
-          nextSaved[entry.key] = entry.payload.nilai;
-          successful++;
-        } else {
-          errors.push({
-            siswa: entry.student.nama_siswa,
-            nisn: entry.student.id_siswa,
-            jenis: entry.jenisLabel,
-            nilai: entry.payload.nilai,
-            error: res.reason?.message || res.reason || 'Unknown error'
-          });
-        }
-      });
-
-      setSavedGrades(nextSaved);
+      // Remove successfully processed keys from draft before refreshing from server
       syncDraftToStorage(selectedAssignment, gradesInput, nextSaved);
 
-      if (successful > 0 && errors.length === 0) {
+      if (processedCount > 0 && errors.length === 0) {
         setErrorDetails([]);
         setShowErrorDetails(false);
-        toast.success(`Nilai ${student.nama_siswa} (${successful} kolom) berhasil disimpan!`);
-      } else if (successful > 0 && errors.length > 0) {
+        await loadExistingGrades(kelasId, mapelId, selectedAssignment);
+        if (savedCount > 0 && deletedCount > 0) {
+          toast.success(`Berhasil menyimpan ${savedCount} nilai dan menghapus ${deletedCount} nilai!`);
+        } else if (deletedCount > 0) {
+          toast.success(`Berhasil menghapus ${deletedCount} nilai!`);
+        } else {
+          toast.success(`Berhasil menyimpan ${savedCount} perubahan nilai!`);
+        }
+      } else if (processedCount > 0 && errors.length > 0) {
         setErrorDetails(errors);
         setShowErrorDetails(true);
-        toast.warning(`${successful} nilai ${student.nama_siswa} tersimpan, ${errors.length} gagal.`);
+        await loadExistingGrades(kelasId, mapelId, selectedAssignment);
+        toast.warning(`${processedCount} perubahan berhasil, ${errors.length} gagal. Lihat detail error di bawah.`);
       } else {
-        setErrorDetails(errors);
+        setErrorDetails(errors.length > 0 ? errors : [{ error: 'Semua request gagal. Periksa koneksi atau hubungi admin.' }]);
         setShowErrorDetails(true);
-        toast.error(`Gagal menyimpan nilai ${student.nama_siswa}.`);
+        toast.error(`Gagal memproses ${errors.length} nilai. Server tidak merespons atau error.`);
       }
     } catch (err) {
-      toast.error(`Gagal menyimpan nilai ${student.nama_siswa}: ${err.message}`);
+      toast.error(`Terjadi kesalahan umum: ${err.message}`);
+      setErrorDetails([{ error: err.message }]);
+      setShowErrorDetails(true);
     } finally {
-      setSavingStudentId(null);
+      setIsSubmitting(false);
     }
   };
 
@@ -722,58 +856,35 @@ const InputNilai = ({ activeTASemester, userId }) => {
       return;
     }
 
-    const [kelasId, mapelId] = selectedAssignment.split('-').map(Number);
-    setIsSubmitting(true);
+    if (dirtyEntries.some(entry => entry.action === 'delete')) {
+      setPendingDeleteConfirm({ mode: 'bulk', student: null, entries: dirtyEntries });
+      return;
+    }
 
-    try {
-      const results = await Promise.allSettled(
-        dirtyEntries.map(entry => guruApi.addOrUpdateNewGrade(entry.payload))
-      );
+    await executeSubmitGrades(dirtyEntries);
+  };
 
-      const nextSaved = { ...savedGrades };
-      const errors = [];
-      let successful = 0;
+  const deleteConfirmMessage = useMemo(() => {
+    if (!pendingDeleteConfirm) return '';
+    const deleteItems = pendingDeleteConfirm.entries.filter(e => e.action === 'delete');
+    const upsertItems = pendingDeleteConfirm.entries.filter(e => e.action === 'upsert');
+    const previewList = deleteItems
+      .slice(0, 5)
+      .map(e => `${e.student.nama_siswa} (${e.jenisLabel}: ${e.previousValue})`)
+      .join(', ');
+    const extraCount = deleteItems.length > 5 ? `, dan ${deleteItems.length - 5} lainnya` : '';
+    const upsertNote = upsertItems.length > 0 ? ` Sekaligus menyimpan ${upsertItems.length} nilai yang diubah.` : '';
+    return `Anda akan menghapus ${deleteItems.length} nilai tersimpan dari database: ${previewList}${extraCount}.${upsertNote} Nilai yang dihapus tidak akan dihitung lagi di Nilai Akhir maupun Rekap. Lanjutkan?`;
+  }, [pendingDeleteConfirm]);
 
-      results.forEach((res, idx) => {
-        const entry = dirtyEntries[idx];
-        if (res.status === 'fulfilled') {
-          nextSaved[entry.key] = entry.payload.nilai;
-          successful++;
-        } else {
-          errors.push({
-            siswa: entry.student.nama_siswa,
-            nisn: entry.student.id_siswa,
-            jenis: entry.jenisLabel,
-            nilai: entry.payload.nilai,
-            error: res.reason?.message || res.reason || 'Unknown error'
-          });
-        }
-      });
-
-      // Remove successfully saved keys from draft before refreshing from server
-      syncDraftToStorage(selectedAssignment, gradesInput, nextSaved);
-
-      if (successful > 0 && errors.length === 0) {
-        setErrorDetails([]);
-        setShowErrorDetails(false);
-        await loadExistingGrades(kelasId, mapelId, selectedAssignment);
-        toast.success(`Berhasil menyimpan ${successful} perubahan nilai!`);
-      } else if (successful > 0 && errors.length > 0) {
-        setErrorDetails(errors);
-        setShowErrorDetails(true);
-        await loadExistingGrades(kelasId, mapelId, selectedAssignment);
-        toast.warning(`${successful} nilai berhasil, ${errors.length} nilai gagal. Lihat detail error di bawah.`);
-      } else {
-        setErrorDetails(errors.length > 0 ? errors : [{ error: 'Semua request gagal. Periksa koneksi atau hubungi admin.' }]);
-        setShowErrorDetails(true);
-        toast.error(`Gagal menyimpan ${errors.length} nilai. Server tidak merespons atau error.`);
-      }
-    } catch (err) {
-      toast.error(`Terjadi kesalahan umum: ${err.message}`);
-      setErrorDetails([{ error: err.message }]);
-      setShowErrorDetails(true);
-    } finally {
-      setIsSubmitting(false);
+  const handleConfirmDeleteSave = () => {
+    if (!pendingDeleteConfirm) return;
+    const { mode, student, entries } = pendingDeleteConfirm;
+    setPendingDeleteConfirm(null);
+    if (mode === 'row' && student) {
+      executeSaveStudentRow(student, entries);
+    } else {
+      executeSubmitGrades(entries);
     }
   };
 
@@ -1168,7 +1279,13 @@ const InputNilai = ({ activeTASemester, userId }) => {
                         <div className="text-sm text-amber-900 flex items-center gap-2">
                           <i className="fas fa-edit text-amber-600"></i>
                           <span>
-                            Ada <strong>{dirtyEntries.length}</strong> perubahan nilai yang belum disimpan ke server (tersimpan otomatis sebagai draft lokal).
+                            {dirtyUpsertCount > 0 && dirtyDeleteCount > 0 ? (
+                              <>Ada <strong>{dirtyUpsertCount}</strong> nilai diubah dan <strong className="text-red-700">{dirtyDeleteCount}</strong> nilai akan dihapus yang belum diterapkan ke server (tersimpan otomatis sebagai draft lokal).</>
+                            ) : dirtyDeleteCount > 0 ? (
+                              <>Ada <strong className="text-red-700">{dirtyDeleteCount}</strong> nilai yang dikosongkan dan akan dihapus dari server saat disimpan (tersimpan otomatis sebagai draft lokal).</>
+                            ) : (
+                              <>Ada <strong>{dirtyUpsertCount}</strong> perubahan nilai yang belum disimpan ke server (tersimpan otomatis sebagai draft lokal).</>
+                            )}
                           </span>
                         </div>
                         <div className="flex items-center gap-2">
@@ -1183,13 +1300,17 @@ const InputNilai = ({ activeTASemester, userId }) => {
                           </Button>
                           <Button
                             type="submit"
-                            variant="success"
+                            variant={dirtyDeleteCount > 0 && dirtyUpsertCount === 0 ? 'danger' : 'success'}
                             size="sm"
-                            icon="save"
+                            icon={dirtyDeleteCount > 0 && dirtyUpsertCount === 0 ? 'trash-alt' : 'save'}
                             loading={isSubmitting}
                             disabled={isSubmitting}
                           >
-                            Simpan Perubahan ({dirtyEntries.length})
+                            {dirtyDeleteCount > 0 && dirtyUpsertCount === 0
+                              ? `Hapus Nilai (${dirtyDeleteCount})`
+                              : dirtyDeleteCount > 0
+                              ? `Simpan & Hapus (${dirtyEntries.length})`
+                              : `Simpan Perubahan (${dirtyEntries.length})`}
                           </Button>
                         </div>
                       </div>
@@ -1247,6 +1368,7 @@ const InputNilai = ({ activeTASemester, userId }) => {
                                   const cellKey = `${student.id_siswa}_TP${tpNum}`;
                                   const cellVal = gradesInput[cellKey];
                                   const cellDirty = isCellSavableDirty(cellKey);
+                                  const pendingDelete = isCellPendingDelete(cellKey);
                                   const below = isBelowKkm(`TP${tpNum}`, cellVal);
 
                                   return (
@@ -1258,14 +1380,17 @@ const InputNilai = ({ activeTASemester, userId }) => {
                                         step="0.01"
                                         value={cellVal ?? ''}
                                         onChange={(e) => handleGradeChange(student.id_siswa, `TP${tpNum}`, e.target.value)}
-                                        className={`w-20 px-2 py-1 border rounded text-center text-sm ${
-                                          below
-                                            ? 'border-red-500 bg-red-50'
+                                        className={`w-20 px-2 py-1 rounded text-center text-sm ${
+                                          pendingDelete
+                                            ? 'border-2 border-dashed border-red-400 bg-red-50/70 text-red-700 placeholder-red-400 focus:ring-2 focus:ring-red-400'
+                                            : below
+                                            ? 'border border-red-500 bg-red-50'
                                             : cellDirty
-                                            ? 'border-amber-400 bg-amber-50 focus:ring-2 focus:ring-amber-400'
-                                            : 'border-gray-300 focus:ring-2 focus:ring-indigo-500'
+                                            ? 'border border-amber-400 bg-amber-50 focus:ring-2 focus:ring-amber-400'
+                                            : 'border border-gray-300 focus:ring-2 focus:ring-indigo-500'
                                         }`}
-                                        placeholder="0-100"
+                                        placeholder={pendingDelete ? 'Hapus' : '0-100'}
+                                        title={pendingDelete ? 'Nilai tersimpan akan dihapus saat disimpan' : undefined}
                                       />
                                     </td>
                                   );
@@ -1275,6 +1400,7 @@ const InputNilai = ({ activeTASemester, userId }) => {
                                     const uasKey = `${student.id_siswa}_UAS`;
                                     const uasVal = gradesInput[uasKey];
                                     const uasDirty = isCellSavableDirty(uasKey);
+                                    const uasPendingDelete = isCellPendingDelete(uasKey);
                                     const below = isBelowKkm('UAS', uasVal);
                                     return (
                                       <input
@@ -1284,14 +1410,17 @@ const InputNilai = ({ activeTASemester, userId }) => {
                                         step="0.01"
                                         value={uasVal ?? ''}
                                         onChange={(e) => handleGradeChange(student.id_siswa, 'UAS', e.target.value)}
-                                        className={`w-20 px-2 py-1 border rounded text-center text-sm ${
-                                          below
-                                            ? 'border-red-500 bg-red-50'
+                                        className={`w-20 px-2 py-1 rounded text-center text-sm ${
+                                          uasPendingDelete
+                                            ? 'border-2 border-dashed border-red-400 bg-red-50/70 text-red-700 placeholder-red-400 focus:ring-2 focus:ring-red-400'
+                                            : below
+                                            ? 'border border-red-500 bg-red-50'
                                             : uasDirty
-                                            ? 'border-amber-400 bg-amber-50 focus:ring-2 focus:ring-amber-400'
-                                            : 'border-gray-300 focus:ring-2 focus:ring-indigo-500'
+                                            ? 'border border-amber-400 bg-amber-50 focus:ring-2 focus:ring-amber-400'
+                                            : 'border border-gray-300 focus:ring-2 focus:ring-indigo-500'
                                         }`}
-                                        placeholder="0-100"
+                                        placeholder={uasPendingDelete ? 'Hapus' : '0-100'}
+                                        title={uasPendingDelete ? 'Nilai tersimpan akan dihapus saat disimpan' : undefined}
                                       />
                                     );
                                   })()}
@@ -1350,15 +1479,19 @@ const InputNilai = ({ activeTASemester, userId }) => {
                         </p>
                         <Button
                           type="submit"
-                          variant="success"
-                          icon="save"
+                          variant={dirtyDeleteCount > 0 && dirtyUpsertCount === 0 ? 'danger' : 'success'}
+                          icon={dirtyDeleteCount > 0 && dirtyUpsertCount === 0 ? 'trash-alt' : 'save'}
                           size="lg"
                           className="w-full sm:w-auto"
                           loading={isSubmitting}
                           disabled={isSubmitting || dirtyEntries.length === 0}
                         >
                           {dirtyEntries.length > 0
-                            ? `Simpan Perubahan (${dirtyEntries.length} Nilai)`
+                            ? dirtyDeleteCount > 0 && dirtyUpsertCount === 0
+                              ? `Hapus ${dirtyDeleteCount} Nilai Terpilih`
+                              : dirtyDeleteCount > 0
+                              ? `Simpan & Hapus (${dirtyEntries.length} Perubahan)`
+                              : `Simpan Perubahan (${dirtyEntries.length} Nilai)`
                             : 'Semua Nilai Tersimpan'}
                         </Button>
                       </div>
@@ -1430,6 +1563,17 @@ const InputNilai = ({ activeTASemester, userId }) => {
           </div>
         </div>
       )}
+
+      <ConfirmDialog
+        isOpen={Boolean(pendingDeleteConfirm)}
+        title="Konfirmasi Hapus Nilai"
+        message={deleteConfirmMessage}
+        confirmText="Ya, Hapus & Simpan"
+        cancelText="Batal"
+        variant="danger"
+        onConfirm={handleConfirmDeleteSave}
+        onCancel={() => setPendingDeleteConfirm(null)}
+      />
     </ModuleContainer>
   );
 };

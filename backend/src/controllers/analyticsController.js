@@ -27,12 +27,14 @@ exports.getSchoolAnalytics = async (req, res) => {
                     tas.semester,
                     AVG(CASE WHEN n.jenis_nilai = 'TP' THEN n.nilai END) as rata_tp,
                     MAX(CASE WHEN n.jenis_nilai = 'UAS' THEN n.nilai END) as nilai_uas,
-                    CASE 
-                        WHEN AVG(CASE WHEN n.jenis_nilai = 'TP' THEN n.nilai END) IS NOT NULL 
+                    CASE
+                        WHEN AVG(CASE WHEN n.jenis_nilai = 'TP' THEN n.nilai END) IS NOT NULL
                          AND MAX(CASE WHEN n.jenis_nilai = 'UAS' THEN n.nilai END) IS NOT NULL
-                        THEN (AVG(CASE WHEN n.jenis_nilai = 'TP' THEN n.nilai END) * 0.7) + 
+                        THEN (AVG(CASE WHEN n.jenis_nilai = 'TP' THEN n.nilai END) * 0.7) +
                              (MAX(CASE WHEN n.jenis_nilai = 'UAS' THEN n.nilai END) * 0.3)
-                        ELSE NULL
+                        WHEN AVG(CASE WHEN n.jenis_nilai = 'TP' THEN n.nilai END) IS NOT NULL
+                        THEN AVG(CASE WHEN n.jenis_nilai = 'TP' THEN n.nilai END)
+                        ELSE MAX(CASE WHEN n.jenis_nilai = 'UAS' THEN n.nilai END)
                     END as nilai_akhir
                 FROM Nilai n
                 JOIN MataPelajaran m ON n.id_mapel = m.id_mapel
@@ -129,12 +131,14 @@ exports.getAngkatanAnalytics = async (req, res) => {
                     tas.semester,
                     AVG(CASE WHEN n.jenis_nilai = 'TP' THEN n.nilai END) as rata_tp,
                     MAX(CASE WHEN n.jenis_nilai = 'UAS' THEN n.nilai END) as nilai_uas,
-                    CASE 
-                        WHEN AVG(CASE WHEN n.jenis_nilai = 'TP' THEN n.nilai END) IS NOT NULL 
+                    CASE
+                        WHEN AVG(CASE WHEN n.jenis_nilai = 'TP' THEN n.nilai END) IS NOT NULL
                          AND MAX(CASE WHEN n.jenis_nilai = 'UAS' THEN n.nilai END) IS NOT NULL
-                        THEN (AVG(CASE WHEN n.jenis_nilai = 'TP' THEN n.nilai END) * 0.7) + 
+                        THEN (AVG(CASE WHEN n.jenis_nilai = 'TP' THEN n.nilai END) * 0.7) +
                              (MAX(CASE WHEN n.jenis_nilai = 'UAS' THEN n.nilai END) * 0.3)
-                        ELSE NULL
+                        WHEN AVG(CASE WHEN n.jenis_nilai = 'TP' THEN n.nilai END) IS NOT NULL
+                        THEN AVG(CASE WHEN n.jenis_nilai = 'TP' THEN n.nilai END)
+                        ELSE MAX(CASE WHEN n.jenis_nilai = 'UAS' THEN n.nilai END)
                     END as nilai_akhir
                 FROM Nilai n
                 JOIN Siswa s ON n.id_siswa = s.id_siswa
@@ -242,9 +246,18 @@ exports.getStudentAnalytics = async (req, res) => {
                 ROUND(AVG(CASE WHEN n.jenis_nilai = 'TP' THEN n.nilai END)::NUMERIC, 2) as rata_tp,
                 MAX(CASE WHEN n.jenis_nilai = 'UAS' THEN n.nilai END) as nilai_uas,
                 ROUND(
-                    (AVG(CASE WHEN n.jenis_nilai = 'TP' THEN n.nilai END) * 0.7) + 
-                    (MAX(CASE WHEN n.jenis_nilai = 'UAS' THEN n.nilai END) * 0.3)
-                ::NUMERIC, 2) as rata_keseluruhan,
+                    (
+                        CASE
+                            WHEN AVG(CASE WHEN n.jenis_nilai = 'TP' THEN n.nilai END) IS NOT NULL
+                                 AND MAX(CASE WHEN n.jenis_nilai = 'UAS' THEN n.nilai END) IS NOT NULL
+                            THEN (AVG(CASE WHEN n.jenis_nilai = 'TP' THEN n.nilai END) * 0.7) +
+                                 (MAX(CASE WHEN n.jenis_nilai = 'UAS' THEN n.nilai END) * 0.3)
+                            WHEN AVG(CASE WHEN n.jenis_nilai = 'TP' THEN n.nilai END) IS NOT NULL
+                            THEN AVG(CASE WHEN n.jenis_nilai = 'TP' THEN n.nilai END)
+                            ELSE MAX(CASE WHEN n.jenis_nilai = 'UAS' THEN n.nilai END)
+                        END
+                    )::NUMERIC, 2
+                ) as rata_keseluruhan,
                 COUNT(CASE WHEN n.jenis_nilai = 'TP' THEN 1 END) as jumlah_tp
             FROM Siswa s
             LEFT JOIN Nilai n ON s.id_siswa = n.id_siswa

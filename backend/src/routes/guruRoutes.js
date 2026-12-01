@@ -19,6 +19,7 @@ router.post('/change-password', guruController.changePassword);
 router.get('/assignments/:id_guru/:id_ta_semester', guruController.getGuruAssignments);
 router.get('/students-in-class/:id_kelas/:id_ta_semester', guruController.getStudentsInClass);
 router.post('/grades-new', guruController.addOrUpdateNewGrade); // New endpoint for TP/UAS structure
+router.delete('/grades-new', guruController.deleteNewGrade);
 router.get('/grades/rekap/:id_guru/:id_mapel/:id_kelas/:id_ta_semester', guruController.getRekapNilai);
 // List grades whose students are NOT enrolled in the class (orphaned)
 router.get('/grades/orphan/:id_mapel/:id_kelas/:id_ta_semester', guruController.getOrphanGrades);

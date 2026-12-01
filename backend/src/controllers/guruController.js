@@ -141,6 +141,61 @@ exports.addOrUpdateNewGrade = (req, res) => {
     });
 };
 
+// --- Delete Single Grade (Clear Saved TP/UAS Cell) ---
+exports.deleteNewGrade = (req, res) => {
+    const src = { ...(req.query || {}), ...(req.body || {}) };
+    const { id_siswa, id_guru, id_mapel, id_kelas, id_ta_semester, jenis_nilai, urutan_tp } = src;
+    const db = getDb();
+
+    const isMissing = (v) => v === undefined || v === null || String(v).trim() === '';
+    if (
+        isMissing(id_siswa) ||
+        isMissing(id_guru) ||
+        isMissing(id_mapel) ||
+        isMissing(id_kelas) ||
+        isMissing(id_ta_semester) ||
+        isMissing(jenis_nilai)
+    ) {
+        return res.status(400).json({ message: 'Parameter nilai tidak lengkap untuk penghapusan.' });
+    }
+
+    if (!['TP', 'UAS'].includes(jenis_nilai)) {
+        return res.status(400).json({ message: 'Jenis nilai harus TP atau UAS' });
+    }
+
+    let parsedUrutanTp = null;
+    if (jenis_nilai === 'TP') {
+        parsedUrutanTp = Number(urutan_tp);
+        if (isMissing(urutan_tp) || !Number.isInteger(parsedUrutanTp) || parsedUrutanTp <= 0) {
+            return res.status(400).json({ message: 'Urutan TP diperlukan untuk jenis nilai TP' });
+        }
+    }
+
+    const deleteQuery = jenis_nilai === 'TP'
+        ? `DELETE FROM nilai WHERE id_siswa = ? AND id_guru = ? AND id_mapel = ? AND id_kelas = ? AND id_ta_semester = ? AND jenis_nilai = ? AND urutan_tp = ?`
+        : `DELETE FROM nilai WHERE id_siswa = ? AND id_guru = ? AND id_mapel = ? AND id_kelas = ? AND id_ta_semester = ? AND jenis_nilai = ?`;
+
+    const deleteParams = jenis_nilai === 'TP'
+        ? [id_siswa, id_guru, id_mapel, id_kelas, id_ta_semester, 'TP', parsedUrutanTp]
+        : [id_siswa, id_guru, id_mapel, id_kelas, id_ta_semester, 'UAS'];
+
+    db.run(deleteQuery, deleteParams, function(err) {
+        if (err) {
+            console.error('❌ Delete nilai failed:', err.message);
+            return res.status(500).json({ message: err.message });
+        }
+
+        const changes = (this && typeof this.changes === 'number') ? this.changes : 0;
+        console.log(`🗑️ Delete nilai - siswa: ${id_siswa}, jenis: ${jenis_nilai}${jenis_nilai === 'TP' ? ` TP${parsedUrutanTp}` : ''}, changes: ${changes}`);
+        return res.status(200).json({
+            success: true,
+            message: changes > 0 ? 'Nilai berhasil dihapus.' : 'Nilai sudah kosong.',
+            deleted: changes > 0,
+            changes
+        });
+    });
+};
+
 // --- Get Grades by Assignment (New Version for TP/UAS Structure) ---
 exports.getGradesByAssignment = (req, res) => {
     const { id_guru, id_mapel, id_kelas, id_ta_semester } = req.params;
