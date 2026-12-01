@@ -995,7 +995,7 @@ const InputNilai = ({ activeTASemester, userId }) => {
                     <i className="fas fa-file-excel mr-2"></i>
                     Tools Import/Export Excel
                   </h4>
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                  <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
                     <Button
                       variant="success"
                       icon="download"
@@ -1343,7 +1343,7 @@ const InputNilai = ({ activeTASemester, userId }) => {
                         </p>
                       </div>
                       
-                      <div className="flex justify-between items-center">
+                      <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-3">
                         <p className="text-sm text-gray-600">
                           <i className="fas fa-calculator mr-1"></i>
                           <strong>Keterangan:</strong> Nilai Akhir = (70% × Rata-rata TP) + (30% × UAS)
@@ -1353,6 +1353,7 @@ const InputNilai = ({ activeTASemester, userId }) => {
                           variant="success"
                           icon="save"
                           size="lg"
+                          className="w-full sm:w-auto"
                           loading={isSubmitting}
                           disabled={isSubmitting || dirtyEntries.length === 0}
                         >

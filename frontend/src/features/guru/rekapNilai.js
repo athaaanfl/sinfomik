@@ -1904,7 +1904,7 @@ const RekapNilai = ({ activeTASemester, userId }) => {
                         </div>
 
                         <div className="mt-4">
-                          <div className="grid grid-cols-1 md:grid-cols-4 gap-3 items-end">
+                          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-end">
                             <div>
                               <label className="block text-sm font-medium text-gray-700">Jumlah Soal</label>
                               <input type="number" min="1" max="100" value={numQuestions} onChange={e => setNumQuestions(Number(e.target.value))} className="mt-1 w-full px-2 py-1 border rounded" placeholder="Misal: 30" />
