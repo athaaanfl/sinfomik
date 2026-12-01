@@ -68,7 +68,7 @@ code {
    =========================== */
 
 .card {
-  @apply bg-white rounded-xl shadow-lg p-6 transition-all duration-300 hover:shadow-xl;
+  @apply bg-white rounded-xl shadow-lg p-6 transition-all duration-300 hover:shadow-xl min-w-0 max-w-full;
 }
 
 .card-header {
@@ -255,15 +255,6 @@ code {
 /* ===========================
    DASHBOARD COMPONENTS
    =========================== */
-
-.dashboard-container {
-  @apply flex min-h-screen;
-}
-
-.main-content-area {
-  @apply flex-grow p-6 overflow-y-auto;
-  background-color: #f8f9fa;
-}
 
 .dashboard-header-main {
   @apply bg-white p-6 mb-6 rounded-xl shadow-md;
@@ -606,15 +597,7 @@ code {
    RESPONSIVE DESIGN
    =========================== */
 
-@media (max-width: 768px) {
-  .dashboard-container {
-    @apply flex-col;
-  }
-
-  .main-content-area {
-    @apply p-4;
-  }
-
+@media (max-width: 767.98px) {
   .dashboard-header-main {
     @apply p-4 mb-4;
   }

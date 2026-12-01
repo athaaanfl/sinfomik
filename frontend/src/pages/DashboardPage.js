@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import './DashboardPage.css'; // Impor CSS yang baru
 
 // Import semua komponen fitur
@@ -108,27 +108,26 @@ function DashboardPage({ userRole, username, userId, onLogout, isSuperAdmin }) {
         }
     }, [isSidebarCollapsed]);
     
+    const prevIsMobileRef = useRef(isMobile);
+
     // ✅ FIX: Handle resize dengan breakpoint yang tepat (768px)
     useEffect(() => {
         const handleResize = () => {
             const screenWidth = window.innerWidth;
-            
-            // SIMPLE: Screen width check only, no user-agent needed
             const mobile = screenWidth < 768;
-            
-            console.log('Resize detected:', {
-                width: window.innerWidth,
-                mobile,
-                currentSidebarOpen: isSidebarOpen
-            });
-            
+            const wasMobile = prevIsMobileRef.current;
+
             setIsMobile(mobile);
-            
-            // Auto-open sidebar di desktop/laptop (>= 768px) atau iPad landscape jika belum di-toggle manual
-            if (!mobile && !isSidebarOpen && !isSidebarCollapsed) {
-                console.log('📱→💻 Transisi ke desktop mode, buka sidebar');
+
+            if (!wasMobile && mobile) {
+                setSidebarOpen(false);
+            } else if (wasMobile && !mobile && !isSidebarCollapsed) {
+                setSidebarOpen(true);
+            } else if (!mobile && !isSidebarOpen && !isSidebarCollapsed) {
                 setSidebarOpen(true);
             }
+
+            prevIsMobileRef.current = mobile;
         };
 
         window.addEventListener('resize', handleResize);
@@ -273,12 +272,11 @@ function DashboardPage({ userRole, username, userId, onLogout, isSuperAdmin }) {
                 </button>
             )}
 
-            {/* Overlay untuk menutup sidebar - selalu render tapi visibility diatur CSS */}
-            {isSidebarOpen && (
+            {/* Overlay untuk menutup sidebar - aktif di mode mobile */}
+            {isMobile && isSidebarOpen && (
                 <div 
-                    className="sidebar-overlay" 
+                    className="sidebar-overlay active" 
                     onClick={() => {
-                        console.log('📱 Overlay clicked! Closing sidebar');
                         setSidebarOpen(false);
                     }}
                 ></div>
