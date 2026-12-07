@@ -90,6 +90,8 @@ const corsOptions = {
             'https://salmon-glacier-082ece600.3.azurestaticapps.net',
             'https://sinfokas.online', // ✅ VM domain
             'http://sinfokas.online',  // ✅ HTTP fallback (if needed)
+            'https://www.sinfokas.online', // ✅ VM www domain
+            'http://www.sinfokas.online',  // ✅ VM www HTTP fallback
             'https://34.123.111.227',  // ✅ IP address (optional)
             'http://34.123.111.227'    // ✅ IP HTTP (optional)
         ]
