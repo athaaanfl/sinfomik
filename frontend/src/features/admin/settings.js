@@ -3,6 +3,7 @@ import React, { useState, useEffect } from 'react';
 import { getSettings, updateSettings, getSuperadmins, changeSuperadminPassword, createSuperadmin } from '../../api/settings';
 import { useSettings } from '../../context/SettingsContext';
 import { useToast } from '../../context/ToastContext';
+import { compressSettingsImage, formatFileSize } from '../../utils/imageCompress';
 
 function Settings() {
     const { refreshSettings } = useSettings();
@@ -110,24 +111,21 @@ function Settings() {
         }));
     };
 
-    const handleFileChange = (e) => {
-        const { name, files } = e.target;
-        if (files && files[0]) {
-            const file = files[0];
-            
-            // Validate file size
-            const maxSize = name === 'login_background' ? 5 * 1024 * 1024 : 2 * 1024 * 1024; // 5MB for bg, 2MB for others
-            if (file.size > maxSize) {
-                toast.error(`Ukuran file terlalu besar. Maksimal ${maxSize / (1024 * 1024)}MB`);
-                return;
-            }
-            
+    const handleFileChange = async (e) => {
+        const inputEl = e.target;
+        const { name, files } = inputEl;
+        const rawFile = files && files[0];
+        if (!rawFile) return;
+
+        try {
+            const result = await compressSettingsImage(rawFile, name);
+            const processedFile = result.file;
+
             setNewFiles(prev => ({
                 ...prev,
-                [name]: file
+                [name]: processedFile
             }));
-            
-            // Create preview URL
+
             const reader = new FileReader();
             reader.onloadend = () => {
                 setPreviewUrls(prev => ({
@@ -135,7 +133,16 @@ function Settings() {
                     [name]: reader.result
                 }));
             };
-            reader.readAsDataURL(file);
+            reader.readAsDataURL(processedFile);
+
+            if (result.compressed) {
+                toast.info(
+                    `Gambar dikompres otomatis (${formatFileSize(result.originalSize)} → ${formatFileSize(result.finalSize)}, ${result.width}×${result.height}px)`
+                );
+            }
+        } catch (err) {
+            toast.error(err.message || 'Gagal memproses gambar');
+            inputEl.value = '';
         }
     };
 
@@ -328,7 +335,7 @@ function Settings() {
                     accept="image/png,image/jpeg,image/jpg,image/gif"
                     className="form-control"
                 />
-                <small className="form-text-muted">Format: PNG, JPG, GIF. Maksimal 2MB. Untuk navbar dan header.</small>
+                <small className="form-text-muted">Format: PNG, JPG, GIF. Otomatis dikompres &amp; di-resize (maks. 512×512px) agar cepat dimuat.</small>
                 {previewUrls.school_logo && (
                     <div className="preview-container">
                         <img src={previewUrls.school_logo} alt="Logo Preview" className="preview-image-small" />
@@ -370,7 +377,7 @@ function Settings() {
                     accept="image/png,image/jpeg,image/jpg"
                     className="form-control"
                 />
-                <small className="form-text-muted">Format: PNG, JPG. Maksimal 5MB. Ukuran ideal: 1920x1080px.</small>
+                <small className="form-text-muted">Format: PNG, JPG. Otomatis dikompres &amp; di-resize agar cepat dimuat. Ukuran ideal: 1920x1080px.</small>
                 {previewUrls.login_background && (
                     <div className="preview-container">
                         <img src={previewUrls.login_background} alt="Background Preview" className="preview-image-large" />
