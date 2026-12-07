@@ -27,7 +27,7 @@ import * as adminApi from '../api/admin';
 import * as guruApi from '../api/guru';
 
 function DashboardPage({ userRole, username, userId, onLogout, isSuperAdmin }) {
-    const { settings } = useSettings();
+    const { settings, loading: settingsLoading } = useSettings();
     const sidebarLogoSrc = getSettingImageUrl(settings?.school_logo) || '/logo-binekas.svg';
     const [activeMenuItem, setActiveMenuItem] = useState('');
     const [activeTASemester, setActiveTASemester] = useState(null);
@@ -298,27 +298,37 @@ function DashboardPage({ userRole, username, userId, onLogout, isSuperAdmin }) {
                         onClick={isSidebarCollapsed ? () => setSidebarCollapsed(false) : undefined}
                         title={isSidebarCollapsed ? "Expand sidebar" : ""}
                     >
-                        <img 
-                            key={sidebarLogoSrc}
-                            src={sidebarLogoSrc} 
-                            alt={settings?.school_name || 'Sekolah Binekas'} 
-                            className="logo-image"
-                            onError={(e) => {
-                                const img = e.currentTarget;
-                                if (!img.dataset.fallbackApplied && img.getAttribute('src') !== '/logo-binekas.svg') {
-                                    img.dataset.fallbackApplied = '1';
-                                    img.src = '/logo-binekas.svg';
-                                    return;
-                                }
-                                img.style.display = 'none';
-                                if (img.nextElementSibling) {
-                                    img.nextElementSibling.style.display = 'block';
-                                }
-                            }}
-                        />
-                        <div className="logo-fallback" style={{display: 'none'}}>
-                            <i className="fas fa-graduation-cap"></i>
-                        </div>
+                        {settingsLoading ? (
+                            <div
+                                className="logo-image animate-pulse"
+                                style={{ width: isSidebarCollapsed ? 40 : 96, height: isSidebarCollapsed ? 40 : 64 }}
+                                aria-label="Memuat logo..."
+                            />
+                        ) : (
+                            <>
+                                <img 
+                                    key={sidebarLogoSrc}
+                                    src={sidebarLogoSrc} 
+                                    alt={settings?.school_name || 'Sekolah Binekas'} 
+                                    className="logo-image"
+                                    onError={(e) => {
+                                        const img = e.currentTarget;
+                                        if (!img.dataset.fallbackApplied && img.getAttribute('src') !== '/logo-binekas.svg') {
+                                            img.dataset.fallbackApplied = '1';
+                                            img.src = '/logo-binekas.svg';
+                                            return;
+                                        }
+                                        img.style.display = 'none';
+                                        if (img.nextElementSibling) {
+                                            img.nextElementSibling.style.display = 'block';
+                                        }
+                                    }}
+                                />
+                                <div className="logo-fallback" style={{display: 'none'}}>
+                                    <i className="fas fa-graduation-cap"></i>
+                                </div>
+                            </>
+                        )}
                     </div>
                     {/* Desktop collapse button - only shown when not collapsed and not mobile */}
                     {!isSidebarCollapsed && !isMobile && (

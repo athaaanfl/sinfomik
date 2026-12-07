@@ -6,7 +6,7 @@ import './LoginPage.css';
 import { useSettings, getSettingImageUrl } from '../context/SettingsContext';
 
 function LoginPage({ onLogin }) {
-  const { settings } = useSettings();
+  const { settings, loading: settingsLoading } = useSettings();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [userType, setUserType] = useState('admin'); // Default ke admin
@@ -90,11 +90,15 @@ function LoginPage({ onLogin }) {
             <div className="grid md:grid-cols-2 gap-8 items-center">
               {/* Left Side - Hero Image */}
               <div className="hidden md:block rounded-3xl overflow-hidden shadow-2xl relative transform hover:scale-[1.02] transition-transform duration-500">
-                <img 
-                  src={getSettingImageUrl(settings.login_background) || "/bglogin.jpg"} 
-                  alt={settings.school_name || "Sekolah Binekas"} 
-                  className="w-full h-[500px] object-cover" 
-                />
+                {settingsLoading ? (
+                  <div className="w-full h-[500px] bg-indigo-900/70 animate-pulse" aria-label="Memuat latar sekolah..." />
+                ) : (
+                  <img 
+                    src={getSettingImageUrl(settings.login_background) || "/bglogin.jpg"} 
+                    alt={settings.school_name || "Sekolah Binekas"} 
+                    className="w-full h-[500px] object-cover" 
+                  />
+                )}
                 <div className="absolute inset-0 bg-gradient-to-t from-indigo-900/80 via-indigo-600/40 to-transparent"></div>
                 <div className="absolute bottom-0 left-0 right-0 p-8 text-white">
                   <div className="backdrop-blur-sm bg-white/10 rounded-2xl p-6">
@@ -118,12 +122,16 @@ function LoginPage({ onLogin }) {
             <div className="bg-white/95 backdrop-blur-md p-10 rounded-3xl shadow-2xl login-card border border-white/20">
               <div className="text-center mb-8">
                 <div className="inline-flex items-center justify-center p-2.5 bg-gradient-to-br from-indigo-500 to-purple-600 rounded-2xl mb-4 shadow-lg">
-                  <div className="bg-white/95 rounded-xl p-1.5 flex items-center justify-center">
-                    <img 
-                      src={getSettingImageUrl(settings.school_logo) || "/logo-binekas.png"} 
-                      alt={`${settings.school_name || 'School'} Logo`} 
-                      className="h-16 w-auto max-w-[180px] object-contain rounded-lg" 
-                    />
+                  <div className="bg-white/95 rounded-xl p-1.5 flex items-center justify-center min-w-[76px] min-h-[76px]">
+                    {settingsLoading ? (
+                      <div className="w-16 h-16 rounded-lg bg-gray-200 animate-pulse" aria-label="Memuat logo..." />
+                    ) : (
+                      <img 
+                        src={getSettingImageUrl(settings.school_logo) || "/logo-binekas.png"} 
+                        alt={`${settings.school_name || 'School'} Logo`} 
+                        className="h-16 w-auto max-w-[180px] object-contain rounded-lg" 
+                      />
+                    )}
                   </div>
                 </div>
                 <h1 className="text-3xl font-bold bg-gradient-to-r from-indigo-600 to-purple-600 bg-clip-text text-transparent mt-4">

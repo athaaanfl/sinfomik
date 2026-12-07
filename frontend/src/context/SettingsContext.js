@@ -10,6 +10,43 @@ export const getSettingImageUrl = (imagePath) => {
 
 const SettingsContext = createContext();
 
+const DEFAULT_SETTINGS = {
+    school_name: 'Sekolah Binekas',
+    school_logo: '/logo-binekas.png',
+    favicon: '/logo-binekas.ico',
+    login_background: '/bglogin.jpg',
+    login_tagline: 'Membangun Generasi Cerdas dan Berkarakter',
+    login_subtitle: 'Sistem Informasi Akademik',
+    primary_color: '#4F46E5',
+    announcement_text: null,
+    announcement_enabled: false,
+    maintenance_mode: false,
+    maintenance_message: 'Sistem sedang dalam maintenance. Silakan coba lagi nanti.'
+};
+
+const PUBLIC_SETTINGS_CACHE_KEY = 'sinfomik_public_settings_v1';
+
+const readCachedPublicSettings = () => {
+    if (typeof window === 'undefined') return null;
+    try {
+        const raw = window.localStorage.getItem(PUBLIC_SETTINGS_CACHE_KEY);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
+    } catch (e) {
+        return null;
+    }
+};
+
+const writeCachedPublicSettings = (data) => {
+    if (typeof window === 'undefined' || !data || typeof data !== 'object') return;
+    try {
+        window.localStorage.setItem(PUBLIC_SETTINGS_CACHE_KEY, JSON.stringify(data));
+    } catch (e) {
+        // Ignore storage quota or private-mode failures
+    }
+};
+
 export const useSettings = () => {
     const context = useContext(SettingsContext);
     if (!context) {
@@ -19,20 +56,11 @@ export const useSettings = () => {
 };
 
 export const SettingsProvider = ({ children }) => {
-    const [settings, setSettings] = useState({
-        school_name: 'Sekolah Binekas',
-        school_logo: '/logo-binekas.png',
-        favicon: '/logo-binekas.ico',
-        login_background: '/bglogin.jpg',
-        login_tagline: 'Membangun Generasi Cerdas dan Berkarakter',
-        login_subtitle: 'Sistem Informasi Akademik',
-        primary_color: '#4F46E5',
-        announcement_text: null,
-        announcement_enabled: false,
-        maintenance_mode: false,
-        maintenance_message: 'Sistem sedang dalam maintenance. Silakan coba lagi nanti.'
+    const [settings, setSettings] = useState(() => {
+        const cached = readCachedPublicSettings();
+        return cached ? { ...DEFAULT_SETTINGS, ...cached } : DEFAULT_SETTINGS;
     });
-    const [loading, setLoading] = useState(true);
+    const [loading, setLoading] = useState(() => !readCachedPublicSettings());
     const [error, setError] = useState(null);
 
     // Apply theme (CSS variables)
@@ -83,47 +111,47 @@ export const SettingsProvider = ({ children }) => {
     }, []);
 
     // Fetch settings from API
-    const fetchSettings = useCallback(async () => {
+    const fetchSettings = useCallback(async ({ silent = false } = {}) => {
         try {
-            setLoading(true);
+            if (!silent) {
+                setLoading(true);
+            }
             const response = await getPublicSettings();
             
             if (response.success && response.data) {
-                setSettings(response.data);
-                applyTheme(response.data);
-                updateFavicon(response.data.favicon);
-                updateTitle(response.data.school_name);
+                const merged = { ...DEFAULT_SETTINGS, ...response.data };
+                setSettings(merged);
+                writeCachedPublicSettings(merged);
+                applyTheme(merged);
+                updateFavicon(merged.favicon);
+                updateTitle(merged.school_name);
             }
         } catch (err) {
             console.error('Failed to fetch settings:', err);
             setError(err.message);
-            // Apply default theme on error - use default values
-            applyTheme({
-                school_name: 'Sekolah Binekas',
-                school_logo: '/logo-binekas.png',
-                favicon: '/logo-binekas.ico',
-                login_background: '/bglogin.jpg',
-                login_tagline: 'Membangun Generasi Cerdas dan Berkarakter',
-                login_subtitle: 'Sistem Informasi Akademik',
-                primary_color: '#4F46E5',
-                announcement_text: null,
-                announcement_enabled: false,
-                maintenance_mode: false,
-                maintenance_message: 'Sistem sedang dalam maintenance. Silakan coba lagi nanti.'
-            });
+            if (!readCachedPublicSettings()) {
+                applyTheme(DEFAULT_SETTINGS);
+            }
         } finally {
             setLoading(false);
         }
     }, [applyTheme, updateFavicon, updateTitle]);
 
-    // Refresh settings (can be called after updates)
+    // Refresh settings silently so UI doesn't flash a skeleton
     const refreshSettings = useCallback(() => {
-        fetchSettings();
+        fetchSettings({ silent: true });
     }, [fetchSettings]);
 
-    // Fetch settings only once on mount
+    // Apply cached settings immediately and sync fresh settings on mount
     useEffect(() => {
-        fetchSettings();
+        const cached = readCachedPublicSettings();
+        if (cached) {
+            const mergedCached = { ...DEFAULT_SETTINGS, ...cached };
+            applyTheme(mergedCached);
+            updateFavicon(mergedCached.favicon);
+            updateTitle(mergedCached.school_name);
+        }
+        fetchSettings({ silent: Boolean(cached) });
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []); // Empty dependency array - only run once on mount
 
