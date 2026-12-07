@@ -90,11 +90,14 @@ html, body, #root {
 }
 
 .logo-image {
-    max-width: 100px;
+    width: auto;
+    height: auto;
+    max-width: 140px;
     max-height: 70px;
     border-radius: 12px;
     object-fit: contain;
-    filter: brightness(1.1);
+    background: rgba(255, 255, 255, 0.95);
+    padding: 4px;
     transition: transform 0.3s ease;
 }
 
@@ -312,6 +315,8 @@ html, body, #root {
 .app-sidebar.collapsed .logo-image {
     max-width: 40px;
     max-height: 40px;
+    padding: 2px;
+    border-radius: 8px;
 }
 
 /* ===========================

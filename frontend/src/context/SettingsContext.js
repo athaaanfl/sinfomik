@@ -2,6 +2,12 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import { getPublicSettings } from '../api/settings';
 
+export const getSettingImageUrl = (imagePath) => {
+    if (!imagePath) return '';
+    const apiUrl = process.env.REACT_APP_API_BASE_URL || 'http://localhost:5000';
+    return imagePath.startsWith('/uploads/') ? `${apiUrl}${imagePath}` : imagePath;
+};
+
 const SettingsContext = createContext();
 
 export const useSettings = () => {
@@ -67,11 +73,7 @@ export const SettingsProvider = ({ children }) => {
     const updateFavicon = useCallback((faviconPath) => {
         const link = document.querySelector("link[rel~='icon']");
         if (link && faviconPath) {
-            // Check if it's a custom uploaded favicon or default
-            const fullPath = faviconPath.startsWith('/uploads/') 
-                ? `${process.env.REACT_APP_API_BASE_URL || 'http://localhost:5000'}${faviconPath}`
-                : faviconPath;
-            link.href = fullPath;
+            link.href = getSettingImageUrl(faviconPath);
         }
     }, []);
 

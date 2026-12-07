@@ -21,8 +21,10 @@ import FormSection from '../../components/FormSection';
 import LoadingSpinner from '../../components/LoadingSpinner';
 import StatusMessage from '../../components/StatusMessage';
 import EmptyState from '../../components/EmptyState';
+import { useSettings, getSettingImageUrl } from '../../context/SettingsContext';
 
 const AdminAnalytics = () => {
+    const { settings } = useSettings();
     // State management
     const [activeTab, setActiveTab] = useState('school');
     const [loading, setLoading] = useState(false);
@@ -154,15 +156,32 @@ const AdminAnalytics = () => {
 
             try {
                 const logoImg = new Image();
-                logoImg.src = '/logo-binekas.png';
+                logoImg.crossOrigin = 'anonymous';
+                logoImg.src = getSettingImageUrl(settings?.school_logo) || '/logo-binekas.png';
                 await new Promise((resolve, reject) => {
                     logoImg.onload = resolve;
                     logoImg.onerror = reject;
-                    setTimeout(reject, 3000);
+                    setTimeout(() => reject(new Error('Logo load timeout')), 3000);
                 });
-                
-                const logoSize = 30;
-                pdf.addImage(logoImg, 'PNG', 15, 10, logoSize, logoSize);
+
+                const maxBox = 30;
+                const srcW = logoImg.naturalWidth || logoImg.width || maxBox;
+                const srcH = logoImg.naturalHeight || logoImg.height || maxBox;
+                const ratio = srcW > 0 && srcH > 0 ? srcW / srcH : 1;
+                const drawW = ratio >= 1 ? maxBox : maxBox * ratio;
+                const drawH = ratio >= 1 ? maxBox / ratio : maxBox;
+                const offsetX = 15 + (maxBox - drawW) / 2;
+                const offsetY = 10 + (maxBox - drawH) / 2;
+
+                const canvas = document.createElement('canvas');
+                canvas.width = Math.max(1, srcW);
+                canvas.height = Math.max(1, srcH);
+                const ctx = canvas.getContext('2d');
+                if (ctx) {
+                    ctx.drawImage(logoImg, 0, 0, canvas.width, canvas.height);
+                    const pngDataUrl = canvas.toDataURL('image/png');
+                    pdf.addImage(pngDataUrl, 'PNG', offsetX, offsetY, drawW, drawH);
+                }
             } catch (err) {
                 console.warn('Logo could not be loaded:', err);
             }

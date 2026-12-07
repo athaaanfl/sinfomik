@@ -3,7 +3,7 @@ import React, { useState, useEffect } from 'react';
 import { loginUser } from '../api/auth'; // Import fungsi login dari API
 import feather from 'feather-icons';
 import './LoginPage.css';
-import { useSettings } from '../context/SettingsContext';
+import { useSettings, getSettingImageUrl } from '../context/SettingsContext';
 
 function LoginPage({ onLogin }) {
   const { settings } = useSettings();
@@ -13,13 +13,6 @@ function LoginPage({ onLogin }) {
   const [message, setMessage] = useState('');
   const [messageType, setMessageType] = useState(''); // 'success' atau 'error'
   const [showPassword, setShowPassword] = useState(false);
-
-  // Get API URL for images
-  const apiUrl = process.env.REACT_APP_API_BASE_URL || 'http://localhost:5000';
-  const getImageUrl = (path) => {
-    if (!path) return '';
-    return path.startsWith('/uploads/') ? `${apiUrl}${path}` : path;
-  };
 
   useEffect(() => {
     // Initialize feather icons
@@ -98,7 +91,7 @@ function LoginPage({ onLogin }) {
               {/* Left Side - Hero Image */}
               <div className="hidden md:block rounded-3xl overflow-hidden shadow-2xl relative transform hover:scale-[1.02] transition-transform duration-500">
                 <img 
-                  src={getImageUrl(settings.login_background) || "/bglogin.jpg"} 
+                  src={getSettingImageUrl(settings.login_background) || "/bglogin.jpg"} 
                   alt={settings.school_name || "Sekolah Binekas"} 
                   className="w-full h-[500px] object-cover" 
                 />
@@ -124,12 +117,14 @@ function LoginPage({ onLogin }) {
             {/* Right Side - Login Form */}
             <div className="bg-white/95 backdrop-blur-md p-10 rounded-3xl shadow-2xl login-card border border-white/20">
               <div className="text-center mb-8">
-                <div className="inline-block p-3 bg-gradient-to-br from-indigo-500 to-purple-600 rounded-2xl mb-4 shadow-lg">
-                  <img 
-                    src={getImageUrl(settings.school_logo) || "/logo-binekas.png"} 
-                    alt={`${settings.school_name || 'School'} Logo`} 
-                    className="w-16 h-16 rounded-xl object-cover" 
-                  />
+                <div className="inline-flex items-center justify-center p-2.5 bg-gradient-to-br from-indigo-500 to-purple-600 rounded-2xl mb-4 shadow-lg">
+                  <div className="bg-white/95 rounded-xl p-1.5 flex items-center justify-center">
+                    <img 
+                      src={getSettingImageUrl(settings.school_logo) || "/logo-binekas.png"} 
+                      alt={`${settings.school_name || 'School'} Logo`} 
+                      className="h-16 w-auto max-w-[180px] object-contain rounded-lg" 
+                    />
+                  </div>
                 </div>
                 <h1 className="text-3xl font-bold bg-gradient-to-r from-indigo-600 to-purple-600 bg-clip-text text-transparent mt-4">
                   Portal Login

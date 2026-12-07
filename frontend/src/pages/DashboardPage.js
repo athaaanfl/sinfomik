@@ -21,11 +21,14 @@ import WaliKelasGradeView from '../features/guru/WaliKelasGradeView';
 import ChangePassword from '../features/guru/changePassword';
 import Settings from '../features/admin/settings';
 import AnnouncementPopup from '../components/AnnouncementPopup';
+import { useSettings, getSettingImageUrl } from '../context/SettingsContext';
 
 import * as adminApi from '../api/admin';
 import * as guruApi from '../api/guru';
 
 function DashboardPage({ userRole, username, userId, onLogout, isSuperAdmin }) {
+    const { settings } = useSettings();
+    const sidebarLogoSrc = getSettingImageUrl(settings?.school_logo) || '/logo-binekas.svg';
     const [activeMenuItem, setActiveMenuItem] = useState('');
     const [activeTASemester, setActiveTASemester] = useState(null);
     const [loadingTAS, setLoadingTAS] = useState(true);
@@ -296,13 +299,21 @@ function DashboardPage({ userRole, username, userId, onLogout, isSuperAdmin }) {
                         title={isSidebarCollapsed ? "Expand sidebar" : ""}
                     >
                         <img 
-                            src="/logo-binekas.svg" 
-                            alt="Sekolah Binekas" 
+                            key={sidebarLogoSrc}
+                            src={sidebarLogoSrc} 
+                            alt={settings?.school_name || 'Sekolah Binekas'} 
                             className="logo-image"
                             onError={(e) => {
-                                // Fallback if logo not found
-                                e.target.style.display = 'none';
-                                e.target.nextSibling.style.display = 'block';
+                                const img = e.currentTarget;
+                                if (!img.dataset.fallbackApplied && img.getAttribute('src') !== '/logo-binekas.svg') {
+                                    img.dataset.fallbackApplied = '1';
+                                    img.src = '/logo-binekas.svg';
+                                    return;
+                                }
+                                img.style.display = 'none';
+                                if (img.nextElementSibling) {
+                                    img.nextElementSibling.style.display = 'block';
+                                }
                             }}
                         />
                         <div className="logo-fallback" style={{display: 'none'}}>
