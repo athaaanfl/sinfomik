@@ -1,13 +1,18 @@
-/* Custom scrollbar for login page (only visible when content overflows) */
+/* LoginPage styling - Scholarly Navy & Amber theme */
 .login-page-wrapper {
+  font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   scrollbar-width: thin;
-  scrollbar-color: rgba(99, 102, 241, 0.45) transparent;
+  scrollbar-color: rgba(30, 58, 95, 0.35) transparent;
   overflow-y: auto;
   overflow-x: hidden;
   min-height: 100vh;
   min-height: 100dvh;
   -webkit-overflow-scrolling: touch;
   scroll-behavior: smooth;
+  background-color: #f8fafc;
+  background-image:
+    radial-gradient(at 15% 15%, rgba(30, 58, 95, 0.07) 0px, transparent 50%),
+    radial-gradient(at 85% 85%, rgba(217, 119, 6, 0.06) 0px, transparent 50%);
 }
 
 .login-page-wrapper::-webkit-scrollbar {
@@ -19,10 +24,26 @@
 }
 
 .login-page-wrapper::-webkit-scrollbar-thumb {
-  background: rgba(99, 102, 241, 0.45);
+  background: rgba(30, 58, 95, 0.35);
   border-radius: 9999px;
 }
 
 .login-page-wrapper::-webkit-scrollbar-thumb:hover {
-  background: rgba(99, 102, 241, 0.75);
+  background: rgba(30, 58, 95, 0.65);
+}
+
+/* Override any global/browser yellow focus outlines for crisp consistent navy ring */
+.login-input:focus {
+  outline: none !important;
+  border-color: #1e3a5f !important;
+  box-shadow: 0 0 0 3px rgba(30, 58, 95, 0.16) !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .login-page-wrapper,
+  .login-page-wrapper * {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }
