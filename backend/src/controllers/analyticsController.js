@@ -108,17 +108,33 @@ exports.getSchoolAnalytics = async (req, res) => {
  */
 exports.getAngkatanAnalytics = async (req, res) => {
     try {
-        // Accept tahun_ajaran_masuk either as a path param or as a query param
-        const tahun_ajaran_masuk = req.params.tahun_ajaran_masuk || req.query.tahun_ajaran_masuk;
+        // Accept tahun_ajaran_masuk either as a path param or as a query param; 'all' or omitted returns all angkatan
+        const tahun_ajaran_masuk = req.params.tahun_ajaran_masuk || req.query.tahun_ajaran_masuk || 'all';
         const { id_mapel } = req.query;
         const db = getDb();
 
-        if (!tahun_ajaran_masuk) {
-            return res.status(400).json({ message: 'Parameter tahun_ajaran_masuk diperlukan' });
+        const isAllAngkatan = String(tahun_ajaran_masuk).trim().toLowerCase() === 'all';
+
+        // Normalize to single year (first 4 digits) so input can be '2024' or '2024/2025'
+        const tahunTargetMatch = ('' + tahun_ajaran_masuk).match(/(\d{4})/);
+        const tahunTarget = tahunTargetMatch ? tahunTargetMatch[1] : tahun_ajaran_masuk;
+
+        const cteConditions = ["s.tahun_ajaran_masuk IS NOT NULL", "s.tahun_ajaran_masuk != ''"];
+        const cteParams = [];
+
+        if (!isAllAngkatan) {
+            cteConditions.push('substr(s.tahun_ajaran_masuk, 1, 4) = ?');
+            cteParams.push(tahunTarget);
         }
 
-        // Calculate weighted average per student first (70% TP + 30% UAS), then average per angkatan
-        let query = `
+        if (id_mapel) {
+            cteConditions.push('m.id_mapel = ?');
+            cteParams.push(id_mapel);
+        }
+
+        const cteWhere = cteConditions.join(' AND ');
+
+        const baseCte = `
             WITH student_final_grades AS (
                 SELECT 
                     s.id_siswa,
@@ -144,9 +160,14 @@ exports.getAngkatanAnalytics = async (req, res) => {
                 JOIN Siswa s ON n.id_siswa = s.id_siswa
                 JOIN MataPelajaran m ON n.id_mapel = m.id_mapel
                 JOIN TahunAjaranSemester tas ON n.id_ta_semester = tas.id_ta_semester
-                WHERE substr(s.tahun_ajaran_masuk, 1, 4) = ?
+                WHERE ${cteWhere}
                 GROUP BY s.id_siswa, s.tahun_ajaran_masuk, m.id_mapel, m.nama_mapel, tas.id_ta_semester, tas.tahun_ajaran, tas.semester
             )
+        `;
+
+        // Calculate weighted average per student first (70% TP + 30% UAS), then average per angkatan & mapel
+        const detailQuery = `
+            ${baseCte}
             SELECT 
                 angkatan,
                 id_mapel,
@@ -160,37 +181,44 @@ exports.getAngkatanAnalytics = async (req, res) => {
                 ROUND(MAX(nilai_akhir)::NUMERIC, 2) as nilai_tertinggi
             FROM student_final_grades
             WHERE nilai_akhir IS NOT NULL
-        `;
-
-        // Normalize to single year (first 4 digits) so input can be '2024' or '2024/2025'
-        const tahunTargetMatch = ('' + tahun_ajaran_masuk).match(/(\d{4})/);
-        const tahunTarget = tahunTargetMatch ? tahunTargetMatch[1] : tahun_ajaran_masuk;
-
-        const params = [tahunTarget];
-
-        if (id_mapel) {
-            query += ' AND id_mapel = ?';
-            params.push(id_mapel);
-        }
-
-        query += `
             GROUP BY angkatan, id_mapel, nama_mapel, id_ta_semester, tahun_ajaran, semester
-            ORDER BY tahun_ajaran, semester, nama_mapel
+            ORDER BY ${isAllAngkatan ? 'angkatan ASC, tahun_ajaran, semester, nama_mapel' : 'tahun_ajaran, semester, nama_mapel'}
         `;
 
-        db.all(query, params, (err, rows) => {
-            if (err) {
-                console.error('Error getting angkatan analytics:', err);
-                return res.status(500).json({ message: err.message });
+        // Summary per angkatan (accurate student-level average across selected mapel/all mapel)
+        const summaryQuery = `
+            ${baseCte}
+            SELECT 
+                angkatan,
+                ROUND(AVG(nilai_akhir)::NUMERIC, 2) as rata_rata_angkatan,
+                COUNT(DISTINCT id_siswa) as jumlah_siswa,
+                COUNT(DISTINCT id_mapel) as jumlah_mapel,
+                ROUND(MIN(nilai_akhir)::NUMERIC, 2) as nilai_terendah,
+                ROUND(MAX(nilai_akhir)::NUMERIC, 2) as nilai_tertinggi
+            FROM student_final_grades
+            WHERE nilai_akhir IS NOT NULL
+            GROUP BY angkatan
+            ORDER BY angkatan ASC
+        `;
+
+        const [rows, perAngkatanSummary] = await Promise.all([
+            new Promise((resolve, reject) => {
+                db.all(detailQuery, cteParams, (err, result) => (err ? reject(err) : resolve(result || [])));
+            }),
+            new Promise((resolve, reject) => {
+                db.all(summaryQuery, cteParams, (err, result) => (err ? reject(err) : resolve(result || [])));
+            })
+        ]);
+
+        res.json({ 
+            type: 'angkatan',
+            angkatan: isAllAngkatan ? 'all' : tahun_ajaran_masuk,
+            data: rows,
+            per_angkatan_summary: perAngkatanSummary,
+            summary: {
+                total_records: rows.length,
+                total_angkatan: perAngkatanSummary.length
             }
-            res.json({ 
-                type: 'angkatan',
-                angkatan: tahun_ajaran_masuk,
-                data: rows,
-                summary: {
-                    total_records: rows.length
-                }
-            });
         });
 
     } catch (error) {

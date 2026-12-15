@@ -44,8 +44,9 @@ const AdminAnalytics = () => {
 
     // Angkatan analytics state
     const [angkatanData, setAngkatanData] = useState([]);
+    const [angkatanSummary, setAngkatanSummary] = useState([]);
     const [angkatanList, setAngkatanList] = useState([]);
-    const [selectedAngkatan, setSelectedAngkatan] = useState('');
+    const [selectedAngkatan, setSelectedAngkatan] = useState('all');
     const [selectedMapelAngkatan, setSelectedMapelAngkatan] = useState('all');
 
     // Student analytics state
@@ -115,9 +116,6 @@ const AdminAnalytics = () => {
         try {
             const data = await fetchAngkatanList();
             setAngkatanList(data);
-            if (data.length > 0) {
-                setSelectedAngkatan(data[0].angkatan);
-            }
         } catch (err) {
             console.error('Error loading angkatan list:', err);
         }
@@ -253,8 +251,9 @@ const AdminAnalytics = () => {
                         item.nilai_tertinggi || '-'
                     ]);
                 } else if (tabType === 'angkatan') {
-                    headers = ['Mata Pelajaran', 'Periode', 'Rata-rata', 'Siswa', 'Min', 'Max'];
+                    headers = ['Angkatan', 'Mata Pelajaran', 'Periode', 'Rata-rata', 'Siswa', 'Min', 'Max'];
                     rows = tableData.map(item => [
+                        item.angkatan ? `Angkatan ${item.angkatan}` : '-',
                         item.nama_mapel || '-',
                         `${item.tahun_ajaran || '-'} - Sem ${item.semester || '-'}`,
                         item.rata_rata_angkatan || '-',
@@ -270,6 +269,16 @@ const AdminAnalytics = () => {
                         0: { cellWidth: 'auto' },
                         1: { halign: 'center' },
                         2: { halign: 'center', fontStyle: 'bold', textColor: [41, 128, 185] }
+                    };
+                } else if (tabType === 'angkatan') {
+                    columnStyles = {
+                        0: { halign: 'center', fontStyle: 'bold' },
+                        1: { cellWidth: 'auto' },
+                        2: { halign: 'center' },
+                        3: { halign: 'center', fontStyle: 'bold' },
+                        4: { halign: 'center' },
+                        5: { halign: 'center', textColor: [220, 53, 69] },
+                        6: { halign: 'center', textColor: [40, 167, 69] }
                     };
                 } else {
                     columnStyles = {
@@ -362,6 +371,7 @@ const AdminAnalytics = () => {
             const params = (selectedMapelAngkatan && selectedMapelAngkatan !== 'all') ? { id_mapel: selectedMapelAngkatan } : {};
             const result = await fetchAngkatanAnalytics(selectedAngkatan, params);
             setAngkatanData(result.data || []);
+            setAngkatanSummary(result.per_angkatan_summary || []);
         } catch (err) {
             setError('Gagal memuat data analytics angkatan');
             console.error(err);
@@ -479,6 +489,57 @@ const AdminAnalytics = () => {
         return sortedData;
     };
 
+    // Prepare per-angkatan comparison chart data (X-axis = Angkatan, Y-axis = Rata-rata Nilai)
+    const prepareAngkatanComparisonChartData = (summaryRows, detailRows) => {
+        if (summaryRows && summaryRows.length > 0) {
+            return summaryRows
+                .filter(row => row.angkatan !== null && row.angkatan !== undefined && row.rata_rata_angkatan !== null && row.rata_rata_angkatan !== undefined)
+                .map(row => ({
+                    angkatan: `Angkatan ${row.angkatan}`,
+                    angkatanTahun: parseInt(row.angkatan, 10) || 0,
+                    nilai: parseFloat(parseFloat(row.rata_rata_angkatan).toFixed(2)),
+                    jumlah_siswa: parseInt(row.jumlah_siswa, 10) || 0,
+                    jumlah_mapel: parseInt(row.jumlah_mapel, 10) || 0,
+                    nilai_terendah: row.nilai_terendah !== null && row.nilai_terendah !== undefined ? parseFloat(row.nilai_terendah) : null,
+                    nilai_tertinggi: row.nilai_tertinggi !== null && row.nilai_tertinggi !== undefined ? parseFloat(row.nilai_tertinggi) : null
+                }))
+                .sort((a, b) => a.angkatanTahun - b.angkatanTahun);
+        }
+
+        if (!detailRows || detailRows.length === 0) return [];
+
+        const grouped = {};
+        detailRows.forEach(item => {
+            if (item.angkatan === null || item.angkatan === undefined) return;
+            const key = String(item.angkatan);
+            if (!grouped[key]) {
+                grouped[key] = {
+                    angkatan: `Angkatan ${key}`,
+                    angkatanTahun: parseInt(key, 10) || 0,
+                    values: [],
+                    maxSiswa: 0,
+                    mapelSet: new Set()
+                };
+            }
+            const val = parseFloat(item.rata_rata_angkatan);
+            if (!Number.isNaN(val)) grouped[key].values.push(val);
+            const siswaCount = parseInt(item.jumlah_siswa, 10) || 0;
+            if (siswaCount > grouped[key].maxSiswa) grouped[key].maxSiswa = siswaCount;
+            if (item.id_mapel) grouped[key].mapelSet.add(item.id_mapel);
+        });
+
+        return Object.values(grouped)
+            .filter(g => g.values.length > 0)
+            .map(g => ({
+                angkatan: g.angkatan,
+                angkatanTahun: g.angkatanTahun,
+                nilai: parseFloat((g.values.reduce((sum, v) => sum + v, 0) / g.values.length).toFixed(2)),
+                jumlah_siswa: g.maxSiswa,
+                jumlah_mapel: g.mapelSet.size
+            }))
+            .sort((a, b) => a.angkatanTahun - b.angkatanTahun);
+    };
+
     // Helper: group rows by tahun_ajaran and semester
     const groupByYearAndSemester = (rows) => {
         if (!rows || rows.length === 0) return {};
@@ -548,7 +609,9 @@ const AdminAnalytics = () => {
     const calculateStats = () => {
         let data = [];
         if (activeTab === 'school') data = schoolData;
-        else if (activeTab === 'angkatan') data = angkatanData;
+        else if (activeTab === 'angkatan') {
+            data = (selectedAngkatan === 'all' && angkatanSummary.length > 0) ? angkatanSummary : angkatanData;
+        }
         else if (activeTab === 'student' && studentData) data = studentData.data || [];
 
         if (!data || data.length === 0) return null;
@@ -899,7 +962,7 @@ const AdminAnalytics = () => {
             {activeTab === 'angkatan' && !loading && (
                 <div>
                     <FormSection title="Filter Data Angkatan" icon="filter" variant="success">
-                        <div className="grid grid-cols-2 gap-4">
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                             <div>
                                 <label className="block text-sm font-medium text-gray-700 mb-2">
                                     <i className="fas fa-graduation-cap mr-2 text-green-500"></i>
@@ -910,7 +973,7 @@ const AdminAnalytics = () => {
                                     onChange={(e) => setSelectedAngkatan(e.target.value)}
                                     className="input-field w-full"
                                 >
-                                    <option value="">-- Pilih Angkatan --</option>
+                                    <option value="all">Semua Angkatan (Perbandingan)</option>
                                     {angkatanList.map((item, idx) => (
                                         <option key={idx} value={item.angkatan}>
                                             Angkatan {item.angkatan} ({item.jumlah_siswa} siswa)
@@ -939,79 +1002,140 @@ const AdminAnalytics = () => {
 
                     {angkatanData.length > 0 ? (
                         <>
-                            <div className="mb-6">
-                                <div className="flex justify-between items-center mb-4">
-                                    <h3 className="text-lg font-semibold text-gray-800">
-                                        <i className="fas fa-chart-line text-green-500 mr-2"></i>
-                                        Grafik Perkembangan Angkatan {selectedAngkatan}
-                                    </h3>
-                                    {selectedMapelAngkatan && selectedMapelAngkatan !== 'all' && (
-                                        <button
-                                            onClick={() => {
-                                                const mapelName = mataPelajaranList.find(m => m.id === parseInt(selectedMapelAngkatan))?.nama || 'Mata Pelajaran';
-                                                const filteredData = angkatanData.filter(item => parseInt(item.id_mapel) === parseInt(selectedMapelAngkatan));
-                                                exportChartToPDF(
-                                                    angkatanChartRef,
-                                                    `laporan_angkatan_${selectedAngkatan}_${mapelName}`,
-                                                    `Laporan Analitik Angkatan ${selectedAngkatan} - ${mapelName}`,
-                                                    filteredData,
-                                                    'angkatan'
-                                                );
-                                            }}
-                                            className="btn-success"
-                                        >
-                                            <i className="fas fa-file-pdf mr-2"></i>
-                                            Export PDF
-                                        </button>
-                                    )}
+                            {(() => {
+                                const isComparisonMode = selectedAngkatan === 'all';
+                                const chartData = isComparisonMode
+                                    ? prepareAngkatanComparisonChartData(angkatanSummary, angkatanData)
+                                    : prepareChartData(angkatanData);
+                                const selectedMapelLabel = selectedMapelAngkatan === 'all'
+                                    ? 'Semua Mata Pelajaran'
+                                    : (mataPelajaranList.find(m => m.id === parseInt(selectedMapelAngkatan))?.nama || 'Mata Pelajaran');
+
+                                return (
+                                    <div className="mb-6">
+                                        <div className="flex justify-between items-center mb-4">
+                                            <h3 className="text-lg font-semibold text-gray-800">
+                                                <i className="fas fa-chart-bar text-green-500 mr-2"></i>
+                                                {isComparisonMode
+                                                    ? 'Grafik Nilai Rata-rata Per Angkatan'
+                                                    : `Grafik Perkembangan Angkatan ${selectedAngkatan}`}
+                                            </h3>
+                                            <button
+                                                onClick={() => {
+                                                    const filteredData = selectedMapelAngkatan === 'all'
+                                                        ? angkatanData
+                                                        : angkatanData.filter(item => parseInt(item.id_mapel) === parseInt(selectedMapelAngkatan));
+                                                    const scopeLabel = isComparisonMode ? 'Semua_Angkatan' : `Angkatan_${selectedAngkatan}`;
+                                                    exportChartToPDF(
+                                                        angkatanChartRef,
+                                                        `laporan_${scopeLabel}_${selectedMapelLabel}`,
+                                                        `Laporan Analitik ${isComparisonMode ? 'Per Angkatan' : `Angkatan ${selectedAngkatan}`} - ${selectedMapelLabel}`,
+                                                        filteredData,
+                                                        'angkatan'
+                                                    );
+                                                }}
+                                                className="btn-success"
+                                            >
+                                                <i className="fas fa-file-pdf mr-2"></i>
+                                                Export PDF
+                                            </button>
+                                        </div>
+
+                                        <div ref={angkatanChartRef} className="bg-white p-6 rounded-xl border-2 border-gray-200 shadow-sm">
+                                            {chartData.length > 0 ? (
+                                                <>
+                                                    <div className="mb-4 p-4 bg-green-50 border-l-4 border-green-500 rounded">
+                                                        <p className="text-sm text-gray-700">
+                                                            {isComparisonMode
+                                                                ? 'Menampilkan nilai rata-rata per angkatan untuk: '
+                                                                : `Menampilkan perkembangan angkatan ${selectedAngkatan} untuk: `}
+                                                            <span className="font-bold text-green-700">
+                                                                {selectedMapelLabel}
+                                                            </span>
+                                                        </p>
+                                                    </div>
+                                                    <ResponsiveContainer width="100%" height={400}>
+                                                        <BarChart data={chartData} margin={{ top: 20, right: 20, left: 10, bottom: 20 }}>
+                                                            <CartesianGrid strokeDasharray="3 3" />
+                                                            <XAxis
+                                                                dataKey={isComparisonMode ? 'angkatan' : 'period'}
+                                                                angle={isComparisonMode ? 0 : -45}
+                                                                textAnchor={isComparisonMode ? 'middle' : 'end'}
+                                                                height={isComparisonMode ? 50 : 100}
+                                                                style={{ fontSize: '12px' }}
+                                                            />
+                                                            <YAxis
+                                                                domain={[0, 100]}
+                                                                label={{ value: 'Nilai Rata-rata', angle: -90, position: 'insideLeft' }}
+                                                            />
+                                                            <Tooltip
+                                                                formatter={(value) => [`${Number(value).toFixed(2)}`, 'Rata-rata Nilai']}
+                                                                labelFormatter={(label, payload) => {
+                                                                    if (isComparisonMode && payload && payload[0] && payload[0].payload) {
+                                                                        const p = payload[0].payload;
+                                                                        return `${label} (${p.jumlah_siswa} siswa · ${p.jumlah_mapel} mapel)`;
+                                                                    }
+                                                                    return label;
+                                                                }}
+                                                            />
+                                                            <Legend />
+                                                            <Bar
+                                                                dataKey="nilai"
+                                                                name="Rata-rata Nilai"
+                                                                fill="#10b981"
+                                                                radius={[6, 6, 0, 0]}
+                                                                maxBarSize={64}
+                                                                label={{ position: 'top', formatter: (value) => Number(value).toFixed(1) }}
+                                                            />
+                                                        </BarChart>
+                                                    </ResponsiveContainer>
+                                                </>
+                                            ) : (
+                                                <EmptyState
+                                                    icon="chart-bar"
+                                                    title="Tidak Ada Data Grafik"
+                                                    description="Belum ada data untuk ditampilkan dalam grafik."
+                                                />
+                                            )}
+                                        </div>
+                                    </div>
+                                );
+                            })()}
+
+                            {/* Ringkasan Per Angkatan Table (when comparing all angkatan) */}
+                            {selectedAngkatan === 'all' && angkatanSummary.length > 0 && (
+                                <div className="mb-6">
+                                    <h4 className="font-semibold text-gray-800 mb-2">
+                                        Ringkasan Nilai Rata-rata Per Angkatan ({angkatanSummary.length} Angkatan)
+                                    </h4>
+                                    <div className="overflow-x-auto bg-white rounded-xl border-2 border-gray-200 shadow-sm">
+                                        <table className="min-w-full">
+                                            <thead className="bg-gradient-to-r from-gray-50 to-gray-100">
+                                                <tr>
+                                                    <th className="px-6 py-4 text-left text-sm font-semibold text-gray-700 border-b-2">Angkatan</th>
+                                                    <th className="px-6 py-4 text-center text-sm font-semibold text-gray-700 border-b-2">Rata-rata Nilai</th>
+                                                    <th className="px-6 py-4 text-center text-sm font-semibold text-gray-700 border-b-2">Jumlah Siswa</th>
+                                                    <th className="px-6 py-4 text-center text-sm font-semibold text-gray-700 border-b-2">Jumlah Mapel</th>
+                                                    <th className="px-6 py-4 text-center text-sm font-semibold text-gray-700 border-b-2">Terendah</th>
+                                                    <th className="px-6 py-4 text-center text-sm font-semibold text-gray-700 border-b-2">Tertinggi</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody className="divide-y divide-gray-200">
+                                                {angkatanSummary.map((item, idx) => (
+                                                    <tr key={`summary-${item.angkatan}-${idx}`} className="hover:bg-gray-50 transition-colors">
+                                                        <td className="px-6 py-4 text-sm font-semibold text-gray-900">Angkatan {item.angkatan}</td>
+                                                        <td className="px-6 py-4 text-center text-sm font-bold text-green-600">{item.rata_rata_angkatan}</td>
+                                                        <td className="px-6 py-4 text-center text-sm text-gray-700">{item.jumlah_siswa}</td>
+                                                        <td className="px-6 py-4 text-center text-sm text-gray-700">{item.jumlah_mapel}</td>
+                                                        <td className="px-6 py-4 text-center text-sm font-semibold text-red-600">{item.nilai_terendah || '-'}</td>
+                                                        <td className="px-6 py-4 text-center text-sm font-semibold text-green-600">{item.nilai_tertinggi || '-'}</td>
+                                                    </tr>
+                                                ))}
+                                            </tbody>
+                                        </table>
+                                    </div>
                                 </div>
-                                
-                                <div ref={angkatanChartRef} className="bg-white p-6 rounded-xl border-2 border-gray-200 shadow-sm">
-                                    {prepareChartData(angkatanData).length > 0 ? (
-                                        <>
-                                            <div className="mb-4 p-4 bg-green-50 border-l-4 border-green-500 rounded">
-                                                <p className="text-sm text-gray-700">
-                                                    Menampilkan perkembangan angkatan {selectedAngkatan} untuk:{' '}
-                                                    <span className="font-bold text-green-700">
-                                                        {selectedMapelAngkatan === 'all' 
-                                                            ? 'Semua Mata Pelajaran' 
-                                                            : mataPelajaranList.find(m => m.id === parseInt(selectedMapelAngkatan))?.nama}
-                                                    </span>
-                                                </p>
-                                            </div>
-                                            <ResponsiveContainer width="100%" height={400}>
-                                                <BarChart data={prepareChartData(angkatanData)}>
-                                                    <CartesianGrid strokeDasharray="3 3" />
-                                                    <XAxis 
-                                                        dataKey="period" 
-                                                        angle={-45} 
-                                                        textAnchor="end" 
-                                                        height={100}
-                                                        style={{ fontSize: '12px' }}
-                                                    />
-                                                    <YAxis 
-                                                        domain={[0, 100]} 
-                                                        label={{ value: 'Nilai Rata-rata', angle: -90, position: 'insideLeft' }}
-                                                    />
-                                                    <Tooltip />
-                                                    <Legend />
-                                                    <Bar
-                                                        dataKey="nilai"
-                                                        fill="#10b981"
-                                                        label={{ position: 'top', formatter: (value) => value.toFixed(1) }}
-                                                    />
-                                                </BarChart>
-                                            </ResponsiveContainer>
-                                        </>
-                                    ) : (
-                                        <EmptyState
-                                            icon="chart-bar"
-                                            title="Tidak Ada Data Grafik"
-                                            description="Belum ada data untuk ditampilkan dalam grafik."
-                                        />
-                                    )}
-                                </div>
-                            </div>
+                            )}
 
                             {/* Data Table */}
                             {(() => {
@@ -1040,12 +1164,15 @@ const AdminAnalytics = () => {
                                     return (
                                         <div key={key} className="mb-4">
                                             <h4 className="font-semibold text-gray-800 mb-2">
-                                                {groupInfo.tahun_ajaran} - Semester {groupInfo.semester} ({groupData.length} Mapel)
+                                                Detail Per Mata Pelajaran — {groupInfo.tahun_ajaran} Semester {groupInfo.semester} ({groupData.length} Data)
                                             </h4>
                                             <div className="overflow-x-auto bg-white rounded-xl border-2 border-gray-200 shadow-sm">
                                                 <table className="min-w-full">
                                                     <thead className="bg-gradient-to-r from-gray-50 to-gray-100">
                                                         <tr>
+                                                            {selectedAngkatan === 'all' && (
+                                                                <th className="px-6 py-4 text-left text-sm font-semibold text-gray-700 border-b-2">Angkatan</th>
+                                                            )}
                                                             <th className="px-6 py-4 text-left text-sm font-semibold text-gray-700 border-b-2">Mata Pelajaran</th>
                                                             <th className="px-6 py-4 text-left text-sm font-semibold text-gray-700 border-b-2">Periode</th>
                                                             <th className="px-6 py-4 text-center text-sm font-semibold text-gray-700 border-b-2">Rata-rata Angkatan</th>
@@ -1055,6 +1182,9 @@ const AdminAnalytics = () => {
                                                     <tbody className="divide-y divide-gray-200">
                                                         {groupData.map((item, idx) => (
                                                             <tr key={`${key}-${idx}`} className="hover:bg-gray-50 transition-colors">
+                                                                {selectedAngkatan === 'all' && (
+                                                                    <td className="px-6 py-4 text-sm font-medium text-gray-900">Angkatan {item.angkatan}</td>
+                                                                )}
                                                                 <td className="px-6 py-4 text-sm text-gray-900">{item.nama_mapel}</td>
                                                                 <td className="px-6 py-4 text-sm text-gray-700">{item.tahun_ajaran} {item.semester}</td>
                                                                 <td className="px-6 py-4 text-center text-sm font-bold text-green-600">{item.rata_rata_angkatan}</td>
@@ -1072,8 +1202,8 @@ const AdminAnalytics = () => {
                     ) : (
                         <EmptyState
                             icon="graduation-cap"
-                            title="Pilih Angkatan untuk Melihat Data"
-                            description="Silakan pilih angkatan dari dropdown di atas untuk melihat analytics."
+                            title="Belum Ada Data Analytics Angkatan"
+                            description="Belum ada data nilai untuk pilihan angkatan atau mata pelajaran ini."
                         />
                     )}
                 </div>

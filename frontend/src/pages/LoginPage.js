@@ -203,10 +203,6 @@ function LoginPage({ onLogin }) {
                 <div className="absolute inset-0 bg-gradient-to-t from-[#0F172A]/90 via-[#1E3A5F]/50 to-[#1E3A5F]/15" />
 
                 <div className="relative z-10 p-8 lg:p-10 text-white">
-                  <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-500/20 border border-amber-400/40 text-amber-200 text-xs font-semibold tracking-wide uppercase mb-4">
-                    <span className="w-1.5 h-1.5 rounded-full bg-amber-400" aria-hidden="true" />
-                    Sinfomik Portal Akademik
-                  </div>
                   <h2 className="text-3xl font-bold tracking-tight text-white mb-2">
                     {settings.school_name || 'Sekolah Binekas'}
                   </h2>
