@@ -21,6 +21,7 @@ import WaliKelasGradeView from '../features/guru/WaliKelasGradeView';
 import ChangePassword from '../features/guru/changePassword';
 import Settings from '../features/admin/settings';
 import AnnouncementPopup from '../components/AnnouncementPopup';
+import AnnouncementBanner from '../components/AnnouncementBanner';
 import { useSettings, getSettingImageUrl } from '../context/SettingsContext';
 
 import * as adminApi from '../api/admin';
@@ -403,6 +404,7 @@ function DashboardPage({ userRole, username, userId, onLogout, isSuperAdmin }) {
 
             {/* PERBARUI: Main content area dengan class conditional */}
             <div className={`main-content-area ${isSidebarCollapsed ? 'sidebar-collapsed' : ''}`}>
+                <AnnouncementBanner variant="dashboard" />
                 <div className="dashboard-header">
                     <div className="flex justify-between items-center">
                         <div>

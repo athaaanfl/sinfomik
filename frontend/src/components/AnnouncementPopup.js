@@ -1,64 +1,93 @@
 // frontend/src/components/AnnouncementPopup.js
 import React, { useState, useEffect } from 'react';
 import { useSettings } from '../context/SettingsContext';
+import {
+    hasActiveAnnouncement,
+    tokenizeAnnouncementText,
+    isAnnouncementDismissedInSession,
+    dismissAnnouncementInSession,
+    clearDismissedAnnouncement
+} from '../utils/announcementUtils';
 
 function AnnouncementPopup() {
     const { settings } = useSettings();
     const [isVisible, setIsVisible] = useState(false);
 
     useEffect(() => {
-        // Check if announcement is enabled and has text
-        if (settings.announcement_enabled && settings.announcement_text) {
-            // Check if user has already seen this announcement
-            const lastAnnouncement = localStorage.getItem('last_announcement_seen');
-            const currentAnnouncement = settings.announcement_text;
-            
-            // Show popup if announcement text has changed or never seen
-            if (lastAnnouncement !== currentAnnouncement) {
-                // Delay showing popup by 1 second for better UX
-                const timer = setTimeout(() => {
-                    setIsVisible(true);
-                }, 1000);
-                
-                return () => clearTimeout(timer);
-            }
+        if (!hasActiveAnnouncement(settings)) {
+            clearDismissedAnnouncement();
+            setIsVisible(false);
+            return;
         }
-    }, [settings.announcement_enabled, settings.announcement_text]);
+
+        if (!isAnnouncementDismissedInSession(settings.announcement_text)) {
+            const timer = setTimeout(() => {
+                setIsVisible(true);
+            }, 350);
+
+            return () => clearTimeout(timer);
+        }
+
+        setIsVisible(false);
+    }, [settings]);
 
     const handleClose = () => {
         setIsVisible(false);
-        // Save announcement as seen
-        localStorage.setItem('last_announcement_seen', settings.announcement_text);
+        dismissAnnouncementInSession(settings.announcement_text);
     };
 
-    if (!isVisible || !settings.announcement_enabled || !settings.announcement_text) {
+    if (!isVisible || !hasActiveAnnouncement(settings)) {
         return null;
     }
+
+    const tokens = tokenizeAnnouncementText(settings.announcement_text);
 
     return (
         <>
             <div className="announcement-overlay" onClick={handleClose}></div>
-            <div className="announcement-popup animate-slide-in">
+            <div className="announcement-popup animate-slide-in" role="dialog" aria-modal="true" aria-labelledby="announcement-popup-title">
                 <div className="announcement-header">
-                    <div className="announcement-icon">
-                        <i className="fas fa-bullhorn"></i>
+                    <div className="announcement-icon" aria-hidden="true">
+                        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                            <path d="M3 11l18-5v12L3 14v-3z" />
+                            <path d="M11.6 16.8a3 3 0 1 1-5.8-1.6" />
+                        </svg>
                     </div>
-                    <h3>Pengumuman Penting</h3>
-                    <button className="close-btn" onClick={handleClose} aria-label="Close">
-                        <i className="fas fa-times"></i>
+                    <h3 id="announcement-popup-title">Pengumuman Penting</h3>
+                    <button type="button" className="close-btn" onClick={handleClose} aria-label="Tutup pengumuman">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                            <line x1="18" y1="6" x2="6" y2="18" />
+                            <line x1="6" y1="6" x2="18" y2="18" />
+                        </svg>
                     </button>
                 </div>
                 <div className="announcement-body">
-                    <p>{settings.announcement_text}</p>
+                    <p>
+                        {tokens.map((token, idx) =>
+                            token.type === 'link' ? (
+                                <a
+                                    key={idx}
+                                    href={token.href}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="announcement-link"
+                                >
+                                    {token.value}
+                                </a>
+                            ) : (
+                                <React.Fragment key={idx}>{token.value}</React.Fragment>
+                            )
+                        )}
+                    </p>
                 </div>
                 <div className="announcement-footer">
-                    <button className="btn-understood" onClick={handleClose}>
-                        <i className="fas fa-check"></i> Mengerti
+                    <button type="button" className="btn-understood" onClick={handleClose}>
+                        Mengerti
                     </button>
                 </div>
             </div>
 
-            <style jsx>{`
+            <style>{`
                 .announcement-overlay {
                     position: fixed;
                     top: 0;
@@ -68,7 +97,7 @@ function AnnouncementPopup() {
                     background: rgba(0, 0, 0, 0.5);
                     backdrop-filter: blur(4px);
                     z-index: 9998;
-                    animation: fadeIn 0.3s ease-out;
+                    animation: announcementFadeIn 0.3s ease-out;
                 }
 
                 .announcement-popup {
@@ -81,7 +110,7 @@ function AnnouncementPopup() {
                     box-shadow: 0 20px 60px rgba(0, 0, 0, 0.3);
                     z-index: 9999;
                     width: 90%;
-                    max-width: 500px;
+                    max-width: 520px;
                     max-height: 80vh;
                     overflow: hidden;
                     display: flex;
@@ -89,19 +118,15 @@ function AnnouncementPopup() {
                 }
 
                 .animate-slide-in {
-                    animation: slideIn 0.4s cubic-bezier(0.16, 1, 0.3, 1);
+                    animation: announcementSlideIn 0.35s cubic-bezier(0.16, 1, 0.3, 1);
                 }
 
-                @keyframes fadeIn {
-                    from {
-                        opacity: 0;
-                    }
-                    to {
-                        opacity: 1;
-                    }
+                @keyframes announcementFadeIn {
+                    from { opacity: 0; }
+                    to { opacity: 1; }
                 }
 
-                @keyframes slideIn {
+                @keyframes announcementSlideIn {
                     from {
                         transform: translate(-50%, -60%);
                         opacity: 0;
@@ -123,17 +148,9 @@ function AnnouncementPopup() {
                 }
 
                 .announcement-icon {
-                    font-size: 24px;
-                    animation: pulse 2s infinite;
-                }
-
-                @keyframes pulse {
-                    0%, 100% {
-                        opacity: 1;
-                    }
-                    50% {
-                        opacity: 0.7;
-                    }
+                    display: flex;
+                    align-items: center;
+                    justify-content: center;
                 }
 
                 .announcement-header h3 {
@@ -174,6 +191,17 @@ function AnnouncementPopup() {
                     font-size: 15px;
                     white-space: pre-wrap;
                     word-break: break-word;
+                }
+
+                .announcement-link {
+                    color: #4f46e5;
+                    font-weight: 600;
+                    text-decoration: underline;
+                    word-break: break-all;
+                }
+
+                .announcement-link:hover {
+                    color: #3730a3;
                 }
 
                 .announcement-footer {

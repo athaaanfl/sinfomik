@@ -4,6 +4,7 @@ import { getSettings, updateSettings, getSuperadmins, changeSuperadminPassword, 
 import { useSettings } from '../../context/SettingsContext';
 import { useToast } from '../../context/ToastContext';
 import { compressSettingsImage, formatFileSize } from '../../utils/imageCompress';
+import { tokenizeAnnouncementText, clearDismissedAnnouncement } from '../../utils/announcementUtils';
 
 function Settings() {
     const { refreshSettings } = useSettings();
@@ -55,12 +56,18 @@ function Settings() {
         confirmPassword: ''
     });
     const [submitting, setSubmitting] = useState(false);
+    const [togglingAnnouncement, setTogglingAnnouncement] = useState(false);
 
     useEffect(() => {
         fetchSettings();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
+
+    useEffect(() => {
         if (activeTab === 'superadmin') {
             fetchSuperadmins();
         }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [activeTab]);
 
     const fetchSettings = async () => {
@@ -146,8 +153,56 @@ function Settings() {
         }
     };
 
+    const handleToggleAnnouncement = async (nextEnabled) => {
+        const trimmedText = (formData.announcement_text || '').trim();
+        if (nextEnabled && !trimmedText) {
+            toast.error('Isi teks pengumuman terlebih dahulu sebelum mengaktifkan.');
+            return;
+        }
+
+        try {
+            setTogglingAnnouncement(true);
+            const payload = new FormData();
+            payload.append('announcement_enabled', String(nextEnabled));
+            payload.append('announcement_text', formData.announcement_text || '');
+
+            const response = await updateSettings(payload);
+            if (response.success) {
+                const savedEnabled = response.data
+                    ? Boolean(response.data.announcement_enabled)
+                    : nextEnabled;
+                const savedText = response.data && response.data.announcement_text !== undefined
+                    ? (response.data.announcement_text || '')
+                    : (formData.announcement_text || '');
+
+                setFormData(prev => ({
+                    ...prev,
+                    announcement_enabled: savedEnabled,
+                    announcement_text: savedText
+                }));
+
+                if (!savedEnabled) {
+                    clearDismissedAnnouncement();
+                }
+
+                await refreshSettings();
+                toast.success(savedEnabled ? 'Pengumuman diaktifkan.' : 'Pengumuman dinonaktifkan.');
+            }
+        } catch (error) {
+            console.error('Error toggling announcement:', error);
+            toast.error('Gagal mengubah status pengumuman');
+        } finally {
+            setTogglingAnnouncement(false);
+        }
+    };
+
     const handleSubmit = async (e) => {
         e.preventDefault();
+
+        if (formData.announcement_enabled && !(formData.announcement_text || '').trim()) {
+            toast.error('Isi teks pengumuman terlebih dahulu atau nonaktifkan pengumuman sebelum menyimpan.');
+            return;
+        }
         
         try {
             setLoading(true);
@@ -175,9 +230,13 @@ function Settings() {
             
             if (response.success) {
                 toast.success('Pengaturan berhasil disimpan');
+
+                if (!formData.announcement_enabled) {
+                    clearDismissedAnnouncement();
+                }
                 
                 // Refresh settings in context to update the whole app
-                refreshSettings();
+                await refreshSettings();
                 
                 // Clear new files state
                 setNewFiles({
@@ -415,53 +474,105 @@ function Settings() {
         </div>
     );
 
-    const renderAnnouncementTab = () => (
-        <div className="settings-section">
-            <h3 className="section-title">Pengumuman</h3>
-            
-            <div className="form-group">
-                <div className="form-check">
-                    <input
-                        type="checkbox"
-                        id="announcement_enabled"
-                        name="announcement_enabled"
-                        checked={formData.announcement_enabled}
-                        onChange={handleInputChange}
-                        className="form-check-input"
-                    />
-                    <label htmlFor="announcement_enabled" className="form-check-label">
-                        Aktifkan Pengumuman Pop-up
-                    </label>
-                </div>
-                <small className="form-text-muted">Tampilkan notifikasi pengumuman saat user login ke dashboard.</small>
-            </div>
-            
-            <div className="form-group">
-                <label htmlFor="announcement_text">Isi Pengumuman</label>
-                <textarea
-                    id="announcement_text"
-                    name="announcement_text"
-                    value={formData.announcement_text}
-                    onChange={handleInputChange}
-                    className="form-control"
-                    rows="4"
-                    placeholder="Tulis pengumuman penting untuk semua pengguna..."
-                    disabled={!formData.announcement_enabled}
-                />
-                <small className="form-text-muted">Pengumuman akan muncul sebagai notifikasi popup saat user login.</small>
-            </div>
-            
-            {formData.announcement_enabled && formData.announcement_text && (
-                <div className="announcement-preview">
-                    <h4>Preview Pengumuman:</h4>
-                    <div className="alert alert-info">
-                        <i className="fas fa-bullhorn"></i>
-                        <span>{formData.announcement_text}</span>
+    const renderAnnouncementTab = () => {
+        const hasAnnouncementText = Boolean((formData.announcement_text || '').trim());
+        const previewTokens = tokenizeAnnouncementText(formData.announcement_text || '');
+
+        return (
+            <div className="settings-section">
+                <h3 className="section-title">Pengumuman</h3>
+
+                <div className={`announcement-status-card ${formData.announcement_enabled ? 'is-active' : 'is-inactive'}`}>
+                    <div className="announcement-status-info">
+                        <div className="announcement-status-row">
+                            <span className="announcement-status-title">Status Pengumuman</span>
+                            <span className={`announcement-status-badge ${formData.announcement_enabled ? 'active' : 'inactive'}`}>
+                                {formData.announcement_enabled ? 'AKTIF' : 'NONAKTIF'}
+                            </span>
+                        </div>
+                        <small className="form-text-muted">
+                            {formData.announcement_enabled
+                                ? 'Pengumuman sedang tampil di halaman Login dan Dashboard semua pengguna.'
+                                : 'Pengumuman sedang disembunyikan. Tulis isi pengumuman lalu klik Aktifkan Pengumuman.'}
+                        </small>
+                    </div>
+                    <div className="announcement-toggle-controls">
+                        <button
+                            type="button"
+                            role="switch"
+                            aria-checked={formData.announcement_enabled}
+                            aria-label={formData.announcement_enabled ? 'Nonaktifkan Pengumuman' : 'Aktifkan Pengumuman'}
+                            className={`toggle-switch ${formData.announcement_enabled ? 'on' : 'off'}`}
+                            onClick={() => handleToggleAnnouncement(!formData.announcement_enabled)}
+                            disabled={loading || togglingAnnouncement}
+                        >
+                            <span className="toggle-thumb" />
+                        </button>
+                        <button
+                            type="button"
+                            className={`btn ${formData.announcement_enabled ? 'btn-danger-outline' : 'btn-success'}`}
+                            onClick={() => handleToggleAnnouncement(!formData.announcement_enabled)}
+                            disabled={loading || togglingAnnouncement}
+                        >
+                            {togglingAnnouncement ? (
+                                <><i className="fas fa-spinner fa-spin"></i> Memproses...</>
+                            ) : formData.announcement_enabled ? (
+                                <><i className="fas fa-ban"></i> Nonaktifkan Pengumuman</>
+                            ) : (
+                                <><i className="fas fa-bullhorn"></i> Aktifkan Pengumuman</>
+                            )}
+                        </button>
                     </div>
                 </div>
-            )}
-        </div>
-    );
+
+                <div className="form-group">
+                    <label htmlFor="announcement_text">Isi Pengumuman</label>
+                    <textarea
+                        id="announcement_text"
+                        name="announcement_text"
+                        value={formData.announcement_text}
+                        onChange={handleInputChange}
+                        className="form-control"
+                        rows="4"
+                        placeholder="Tulis pengumuman penting untuk semua pengguna (link https://... otomatis bisa diklik)..."
+                    />
+                    <small className="form-text-muted">
+                        Teks tetap bisa diedit meski pengumuman nonaktif. Link diawali <code>https://</code> otomatis menjadi tautan yang dapat diklik user. Klik <strong>Simpan Pengaturan</strong> jika mengubah teks saat status sudah aktif.
+                    </small>
+                </div>
+
+                {hasAnnouncementText && (
+                    <div className="announcement-preview">
+                        <h4>
+                            {formData.announcement_enabled
+                                ? 'Preview Pengumuman (Aktif):'
+                                : 'Preview Draft (Belum Aktif):'}
+                        </h4>
+                        <div className={`alert ${formData.announcement_enabled ? 'alert-info' : 'alert-warning'}`}>
+                            <i className="fas fa-bullhorn"></i>
+                            <p className="announcement-preview-text">
+                                {previewTokens.map((token, idx) =>
+                                    token.type === 'link' ? (
+                                        <a
+                                            key={idx}
+                                            href={token.href}
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                            className="announcement-preview-link"
+                                        >
+                                            {token.value}
+                                        </a>
+                                    ) : (
+                                        <React.Fragment key={idx}>{token.value}</React.Fragment>
+                                    )
+                                )}
+                            </p>
+                        </div>
+                    </div>
+                )}
+            </div>
+        );
+    };
 
     const renderMaintenanceTab = () => (
         <div className="settings-section">
@@ -872,6 +983,142 @@ function Settings() {
                 .form-check-label {
                     cursor: pointer;
                     margin: 0;
+                }
+
+                .form-group .form-check-label {
+                    margin-bottom: 0;
+                }
+
+                .announcement-status-card {
+                    display: flex;
+                    justify-content: space-between;
+                    align-items: center;
+                    gap: 16px;
+                    padding: 16px;
+                    border-radius: 8px;
+                    margin-bottom: 20px;
+                    border: 1px solid #e5e7eb;
+                    background: #f9fafb;
+                    flex-wrap: wrap;
+                }
+
+                .announcement-status-card.is-active {
+                    background: #ecfdf5;
+                    border-color: #6ee7b7;
+                }
+
+                .announcement-status-info {
+                    flex: 1;
+                    min-width: 240px;
+                }
+
+                .announcement-status-row {
+                    display: flex;
+                    align-items: center;
+                    gap: 10px;
+                    margin-bottom: 4px;
+                }
+
+                .announcement-status-title {
+                    font-weight: 600;
+                    color: #1f2937;
+                    font-size: 15px;
+                }
+
+                .announcement-status-badge {
+                    display: inline-block;
+                    padding: 2px 10px;
+                    border-radius: 9999px;
+                    font-size: 11px;
+                    font-weight: 700;
+                    letter-spacing: 0.04em;
+                }
+
+                .announcement-status-badge.active {
+                    background: #059669;
+                    color: #ffffff;
+                }
+
+                .announcement-status-badge.inactive {
+                    background: #6b7280;
+                    color: #ffffff;
+                }
+
+                .announcement-toggle-controls {
+                    display: flex;
+                    align-items: center;
+                    gap: 12px;
+                    flex-wrap: wrap;
+                }
+
+                .toggle-switch {
+                    position: relative;
+                    width: 50px;
+                    height: 28px;
+                    border-radius: 9999px;
+                    border: none;
+                    cursor: pointer;
+                    padding: 3px;
+                    transition: background-color 0.2s ease;
+                    display: inline-flex;
+                    align-items: center;
+                    flex-shrink: 0;
+                }
+
+                .toggle-switch.on {
+                    background: #059669;
+                    justify-content: flex-end;
+                }
+
+                .toggle-switch.off {
+                    background: #d1d5db;
+                    justify-content: flex-start;
+                }
+
+                .toggle-switch:disabled {
+                    opacity: 0.6;
+                    cursor: not-allowed;
+                }
+
+                .toggle-thumb {
+                    width: 22px;
+                    height: 22px;
+                    border-radius: 50%;
+                    background: #ffffff;
+                    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+                }
+
+                .btn-success {
+                    background: #059669;
+                    color: #ffffff;
+                }
+
+                .btn-success:hover:not(:disabled) {
+                    background: #047857;
+                }
+
+                .btn-danger-outline {
+                    background: #ffffff;
+                    color: #dc2626;
+                    border: 1px solid #fca5a5;
+                }
+
+                .btn-danger-outline:hover:not(:disabled) {
+                    background: #fef2f2;
+                }
+
+                .announcement-preview-text {
+                    margin: 0;
+                    white-space: pre-wrap;
+                    word-break: break-word;
+                    line-height: 1.5;
+                }
+
+                .announcement-preview-link {
+                    color: #1d4ed8;
+                    font-weight: 600;
+                    text-decoration: underline;
+                    word-break: break-all;
                 }
                 
                 .preview-container {

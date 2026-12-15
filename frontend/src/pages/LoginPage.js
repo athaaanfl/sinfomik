@@ -4,6 +4,8 @@ import { loginUser } from '../api/auth'; // Import fungsi login dari API
 import feather from 'feather-icons';
 import './LoginPage.css';
 import { useSettings, getSettingImageUrl } from '../context/SettingsContext';
+import AnnouncementBanner from '../components/AnnouncementBanner';
+import AnnouncementPopup from '../components/AnnouncementPopup';
 
 function LoginPage({ onLogin }) {
   const { settings, loading: settingsLoading } = useSettings();
@@ -87,6 +89,7 @@ function LoginPage({ onLogin }) {
       <div className="flex p-4 py-8">
         <div className="container mx-auto px-4 w-full min-w-[320px]">
           <div className="max-w-5xl mx-auto">
+            <AnnouncementBanner variant="login" />
             <div className="grid md:grid-cols-2 gap-8 items-center">
               {/* Left Side - Hero Image */}
               <div className="hidden md:block rounded-3xl overflow-hidden shadow-2xl relative transform hover:scale-[1.02] transition-transform duration-500">
@@ -253,6 +256,7 @@ function LoginPage({ onLogin }) {
           </div>
         </div>
       </div>
+      <AnnouncementPopup />
     </div>
   );
 }

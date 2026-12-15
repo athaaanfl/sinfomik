@@ -139,7 +139,7 @@ export const SettingsProvider = ({ children }) => {
 
     // Refresh settings silently so UI doesn't flash a skeleton
     const refreshSettings = useCallback(() => {
-        fetchSettings({ silent: true });
+        return fetchSettings({ silent: true });
     }, [fetchSettings]);
 
     // Apply cached settings immediately and sync fresh settings on mount
