@@ -1320,14 +1320,7 @@ exports.promoteStudents = (req, res) => {
     const { student_ids, target_kelas_id, target_ta_semester_id } = req.body;
     const db = getDb();
     let insertedCount = 0;
-    let failedCount = 0;
-
-    console.log('📋 Promote request received:', {
-        studentCount: student_ids ? student_ids.length : 0,
-        targetClass: target_kelas_id,
-        targetSemester: target_ta_semester_id,
-        studentIds: student_ids
-    });
+    let duplicateCount = 0;
 
     if (!student_ids || !Array.isArray(student_ids) || student_ids.length === 0) {
         return res.status(400).json({ message: 'student_ids harus berupa array yang tidak kosong' });
@@ -1337,27 +1330,26 @@ exports.promoteStudents = (req, res) => {
         return res.status(400).json({ message: 'target_kelas_id dan target_ta_semester_id diperlukan' });
     }
 
-    // Menggunakan Promise.all untuk menangani operasi database asinkron dalam loop
     const promises = student_ids.map(id_siswa => {
         return new Promise((resolve, reject) => {
-            // Insert into new class/semester (keeping old records for history)
-            db.run("INSERT INTO SiswaKelas (id_siswa, id_kelas, id_ta_semester) VALUES (?, ?, ?)",
+            // Insert into new class/semester cleanly, skipping already-enrolled students without raising DB errors
+            db.run(
+                "INSERT INTO SiswaKelas (id_siswa, id_kelas, id_ta_semester) VALUES (?, ?, ?) ON CONFLICT (id_siswa, id_kelas, id_ta_semester) DO NOTHING",
                 [id_siswa, target_kelas_id, target_ta_semester_id],
                 function(err) {
                     if (err) {
-                        if (err.message.includes('UNIQUE constraint failed')) {
-                            // Siswa sudah terdaftar di kelas tujuan
-                            console.warn(`⚠️ Student ${id_siswa} sudah terdaftar di kelas ${target_kelas_id} semester ${target_ta_semester_id}`);
-                            failedCount++;
-                            resolve(); // Tetap resolve agar Promise.all bisa lanjut
+                        if (err.code === '23505' || (err.message && (err.message.includes('UNIQUE constraint failed') || err.message.includes('duplicate')))) {
+                            duplicateCount++;
+                            resolve();
                         } else {
                             console.error(`❌ Error promoting student ${id_siswa}:`, err.message);
-                            failedCount++;
                             reject(err);
                         }
-                    } else {
-                        console.log(`✅ Student ${id_siswa} promoted successfully`);
+                    } else if (this && this.changes > 0) {
                         insertedCount++;
+                        resolve();
+                    } else {
+                        duplicateCount++;
                         resolve();
                     }
                 }
@@ -1367,12 +1359,12 @@ exports.promoteStudents = (req, res) => {
 
     Promise.all(promises)
         .then(() => {
-            const message = `Berhasil mempromosikan ${insertedCount} siswa. ${failedCount} siswa gagal atau sudah ada.`;
-            console.log('🎉 Promotion complete:', { insertedCount, failedCount });
+            const message = `Berhasil memindahkan ${insertedCount} siswa.${duplicateCount > 0 ? ` ${duplicateCount} siswa sudah terdaftar sebelumnya.` : ''}`;
             res.status(200).json({
                 message,
                 insertedCount,
-                failedCount
+                duplicateCount,
+                failedCount: duplicateCount
             });
         })
         .catch(error => {

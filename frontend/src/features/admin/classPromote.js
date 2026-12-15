@@ -4,20 +4,23 @@ import * as adminApi from '../../api/admin';
 import Button from '../../components/Button';
 import Table from '../../components/Table';
 import ModuleContainer from '../../components/ModuleContainer';
-import PageHeader from '../../components/PageHeader';
 import FormSection from '../../components/FormSection';
 import ConfirmDialog from '../../components/ConfirmDialog';
 import LoadingSpinner from '../../components/LoadingSpinner';
 import StatusMessage from '../../components/StatusMessage';
 import EmptyState from '../../components/EmptyState';
 
+const normalizeClassName = (name) => String(name || '').trim().toLowerCase();
+
 const ClassPromote = () => {
   const [taSemesters, setTASemesters] = useState([]);
   const [fromTASemesterId, setFromTASemesterId] = useState('');
   const [toTASemesterId, setToTASemesterId] = useState('');
   const [studentsGroupedByClass, setStudentsGroupedByClass] = useState([]);
+  const [targetKelasList, setTargetKelasList] = useState([]);
   const [totalStudents, setTotalStudents] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [isPromoting, setIsPromoting] = useState(false);
   const [error, setError] = useState(null);
   const [message, setMessage] = useState('');
   const [messageType, setMessageType] = useState('');
@@ -94,19 +97,33 @@ const ClassPromote = () => {
 
   useEffect(() => {
     fetchAllStudentsInSemester();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fromTASemesterId]);
+
+  useEffect(() => {
+    if (!toTASemesterId) {
+      setTargetKelasList([]);
+      return;
+    }
+    let cancelled = false;
+    adminApi.getKelas(toTASemesterId)
+      .then((data) => {
+        if (!cancelled) setTargetKelasList(Array.isArray(data) ? data : []);
+      })
+      .catch((err) => {
+        console.error('Error fetching target semester classes:', err);
+        if (!cancelled) setTargetKelasList([]);
+      });
+    return () => { cancelled = true; };
+  }, [toTASemesterId]);
 
   const showMessage = (text, type = 'success') => {
     setMessage(text);
     setMessageType(type);
-    
-    setTimeout(() => {
-      setMessage('');
-      setMessageType('');
-    }, 5000);
   };
 
   const handlePromoteClick = () => {
+    if (isPromoting) return;
     if (!fromTASemesterId || !toTASemesterId || totalStudents === 0) {
       showMessage('Lengkapi pilihan semester dan pastikan ada siswa di semester sumber.', 'error');
       return;
@@ -119,73 +136,82 @@ const ClassPromote = () => {
   };
 
   const handlePromoteStudents = async () => {
+    if (isPromoting) return;
+    setIsPromoting(true);
     try {
       let totalInserted = 0;
-      let totalFailed = 0;
-      
-      // First, fetch all classes in target semester
+      let totalDuplicate = 0;
+      let totalError = 0;
+      const missingClasses = [];
+
+      // Fetch fresh list of classes in target semester
       const targetKelasData = await adminApi.getKelas(toTASemesterId);
-      console.log(`📚 Target semester classes:`, targetKelasData.map(k => ({ id: k.id_kelas, name: k.nama_kelas })));
-      
+      setTargetKelasList(Array.isArray(targetKelasData) ? targetKelasData : []);
+
       // Promote each class one by one
       for (const classGroup of studentsGroupedByClass) {
         try {
           const studentIds = classGroup.students.map(s => s.id_siswa);
-          
-          // Find equivalent class in target semester by name
-          const targetClass = targetKelasData.find(k => k.nama_kelas === classGroup.kelas.nama_kelas);
-          
+
+          // Match equivalent class in target semester (trimmed & case-insensitive)
+          const targetClass = targetKelasData.find(
+            k => normalizeClassName(k.nama_kelas) === normalizeClassName(classGroup.kelas.nama_kelas)
+          );
+
           if (!targetClass) {
-            console.error(`❌ Target class "${classGroup.kelas.nama_kelas}" not found in target semester!`);
-            totalFailed += studentIds.length;
+            missingClasses.push(classGroup.kelas.nama_kelas);
             continue;
           }
-          
-          console.log(`🎯 Promoting ${studentIds.length} students from ${classGroup.kelas.nama_kelas} (ID: ${classGroup.kelas.id_kelas}) to target class ID: ${targetClass.id_kelas}`);
-          
-          // Promote to equivalent class in new semester
+
           const response = await adminApi.promoteStudents(studentIds, targetClass.id_kelas, toTASemesterId);
-          
-          // Get actual counts from API response
           totalInserted += response.insertedCount || 0;
-          totalFailed += response.failedCount || 0;
-          
-          console.log(`📊 Class ${classGroup.kelas.nama_kelas}: ${response.insertedCount} inserted, ${response.failedCount} duplicate/failed`);
+          totalDuplicate += response.duplicateCount ?? response.failedCount ?? 0;
         } catch (err) {
           console.error(`❌ Failed to promote class ${classGroup.kelas.nama_kelas}:`, err);
-          totalFailed += classGroup.students.length;
+          totalError += classGroup.students.length;
         }
       }
-      
-      console.log(`🎯 Final result: ${totalInserted} inserted, ${totalFailed} failed/duplicate`);
-      
+
+      const targetLabel = toSemester ? `${toSemester.tahun_ajaran} ${toSemester.semester}` : 'semester tujuan';
+      const missingNote = missingClasses.length > 0
+        ? `\n⚠️ ${missingClasses.length} kelas belum ada di ${targetLabel}: ${missingClasses.join(', ')}. Buat kelas tersebut dulu di Manajemen Kelas jika ingin memindahkan siswanya.`
+        : '';
+      const errorNote = totalError > 0
+        ? `\n❌ ${totalError} siswa gagal diproses karena error server.`
+        : '';
+
       if (totalInserted > 0) {
-        showMessage(`✅ Berhasil memindahkan ${totalInserted} siswa ke semester baru!${totalFailed > 0 ? ` (${totalFailed} siswa sudah ada sebelumnya)` : ''} 
-
-⚠️ PENTING: Untuk melihat siswa di semester tujuan, Anda harus SET SEMESTER AKTIF ke "${toSemester.semester}" di menu Manajemen Semester!`, 'success');
-      } else if (totalFailed > 0) {
-        showMessage(`⚠️ Semua siswa (${totalFailed} siswa) SUDAH ADA di semester ${toSemester.semester}. Tidak ada yang dipindahkan karena data sudah ada.
-
-📌 Untuk MELIHAT data siswa di semester tujuan:
-1. Buka menu "Manajemen Semester"
-2. Set semester "${toSemester.semester}" sebagai SEMESTER AKTIF
-3. Buka menu "Penugasan Siswa ke Kelas"
-4. Data siswa akan muncul di semester aktif tersebut!`, 'warning');
+        showMessage(
+          `✅ Berhasil memindahkan ${totalInserted} siswa ke ${targetLabel}!${totalDuplicate > 0 ? ` (${totalDuplicate} siswa sudah terdaftar sebelumnya)` : ''}${missingNote}${errorNote}\n\n📌 Untuk melihat siswa di semester tujuan, aktifkan semester "${toSemester?.semester || ''}" di menu Tahun Ajaran & Semester.`,
+          missingClasses.length > 0 || totalError > 0 ? 'warning' : 'success'
+        );
+      } else if (missingClasses.length > 0 && totalDuplicate === 0 && totalError === 0) {
+        showMessage(
+          `❌ Tidak ada siswa yang dipindahkan karena kelas tujuan belum ditemukan di ${targetLabel}: ${missingClasses.join(', ')}. Pastikan nama kelas di semester tujuan sudah dibuat.`,
+          'error'
+        );
+      } else if (totalDuplicate > 0) {
+        showMessage(
+          `⚠️ Semua siswa yang cocok (${totalDuplicate} siswa) sudah terdaftar di ${targetLabel}.${missingNote}${errorNote}\n\n📌 Untuk melihat data siswa di semester tujuan, aktifkan semester "${toSemester?.semester || ''}" di menu Tahun Ajaran & Semester lalu buka Penugasan Siswa ke Kelas.`,
+          'warning'
+        );
       } else {
-        showMessage('Tidak ada siswa yang diproses.', 'error');
+        showMessage(`Tidak ada siswa yang berhasil diproses.${errorNote}`, 'error');
       }
-      
-      // Refresh data
+
       setTimeout(() => {
         fetchAllStudentsInSemester();
-      }, 500);
+      }, 400);
     } catch (err) {
       console.error('❌ Promotion error:', err);
       showMessage(err.message, 'error');
     } finally {
+      setIsPromoting(false);
       setShowConfirm(false);
     }
   };
+
+  const targetKelasNameSet = new Set(targetKelasList.map(k => normalizeClassName(k.nama_kelas)));
 
   const classColumns = [
     {
@@ -212,13 +238,28 @@ const ClassPromote = () => {
     },
     {
       key: 'status',
-      label: 'Status',
-      render: () => (
-        <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-800">
-          <i className="fas fa-check-circle mr-1"></i>
-          Siap dipindahkan
-        </span>
-      )
+      label: 'Status di Semester Tujuan',
+      render: (_val, row) => {
+        if (!toTASemesterId || fromTASemesterId === toTASemesterId) {
+          return (
+            <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-slate-100 text-slate-600">
+              Pilih semester tujuan berbeda
+            </span>
+          );
+        }
+        const existsInTarget = targetKelasNameSet.has(normalizeClassName(row?.kelas?.nama_kelas));
+        return existsInTarget ? (
+          <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-800">
+            <i className="fas fa-check-circle mr-1"></i>
+            Siap dipindahkan
+          </span>
+        ) : (
+          <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-amber-100 text-amber-800">
+            <i className="fas fa-exclamation-triangle mr-1"></i>
+            Kelas belum ada di tujuan
+          </span>
+        );
+      }
     }
   ];
 
@@ -292,6 +333,10 @@ const ClassPromote = () => {
         <StatusMessage 
           type={messageType}
           message={message}
+          onClose={() => {
+            setMessage('');
+            setMessageType('');
+          }}
           className="mb-6"
         />
       )}
@@ -332,6 +377,8 @@ const ClassPromote = () => {
                 <select 
                   value={fromTASemesterId} 
                   onChange={(e) => setFromTASemesterId(parseInt(e.target.value))}
+                  disabled={isPromoting}
+                  className="input-field w-full"
                 >
                   {taSemesters.map(ta => (
                     <option key={ta.id_ta_semester} value={ta.id_ta_semester}>
@@ -362,6 +409,8 @@ const ClassPromote = () => {
                 <select 
                   value={toTASemesterId} 
                   onChange={(e) => setToTASemesterId(parseInt(e.target.value))}
+                  disabled={isPromoting}
+                  className="input-field w-full"
                 >
                   {taSemesters.map(ta => (
                     <option key={ta.id_ta_semester} value={ta.id_ta_semester}>
@@ -453,13 +502,13 @@ const ClassPromote = () => {
           <div className="flex justify-center">
             <Button
               variant="primary"
-              icon="exchange-alt"
+              icon={isPromoting ? 'spinner fa-spin' : 'exchange-alt'}
               size="lg"
               onClick={handlePromoteClick}
-              disabled={totalStudents === 0 || fromTASemesterId === toTASemesterId}
+              disabled={isPromoting || totalStudents === 0 || fromTASemesterId === toTASemesterId}
               className="px-8 py-4 text-lg"
             >
-              Pindahkan {totalStudents} Siswa ke Semester Baru
+              {isPromoting ? 'Sedang Memindahkan Siswa...' : `Pindahkan ${totalStudents} Siswa ke Semester Baru`}
             </Button>
           </div>
         </>
@@ -471,9 +520,9 @@ const ClassPromote = () => {
           show={showConfirm}
           title="Konfirmasi Pemindahan Semester Massal"
           message={`Apakah Anda yakin ingin memindahkan ${totalStudents} siswa dari ${studentsGroupedByClass.length} kelas di semester ${fromSemester?.semester} (${fromSemester?.tahun_ajaran}) ke semester ${toSemester?.semester} (${toSemester?.tahun_ajaran})? Setiap siswa akan tetap berada di kelas yang sama.`}
-          confirmText="Pindahkan Semua Siswa"
+          confirmText={isPromoting ? 'Memproses...' : 'Pindahkan Semua Siswa'}
           onConfirm={handlePromoteStudents}
-          onCancel={() => setShowConfirm(false)}
+          onCancel={() => { if (!isPromoting) setShowConfirm(false); }}
           variant="primary"
         />
       )}
