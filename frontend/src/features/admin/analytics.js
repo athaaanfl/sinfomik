@@ -1160,19 +1160,92 @@ const AdminAnalytics = () => {
                                 return keys.map(key => {
                                     const groupInfo = grouped[key];
                                     const groupData = groupInfo.data;
-                                    
+
+                                    if (selectedAngkatan === 'all') {
+                                        const byAngkatan = groupData.reduce((acc, item) => {
+                                            const ang = String(item.angkatan || 'Lainnya');
+                                            if (!acc[ang]) acc[ang] = [];
+                                            acc[ang].push(item);
+                                            return acc;
+                                        }, {});
+
+                                        const angkatanKeys = Object.keys(byAngkatan).sort((a, b) => (parseInt(a, 10) || 0) - (parseInt(b, 10) || 0));
+
+                                        return (
+                                            <div key={key} className="mb-8">
+                                                <h4 className="font-semibold text-gray-800 mb-3">
+                                                    Detail Per Mata Pelajaran — {groupInfo.tahun_ajaran} Semester {groupInfo.semester} ({angkatanKeys.length} Angkatan · {groupData.length} Data)
+                                                </h4>
+                                                <div className="space-y-5">
+                                                    {angkatanKeys.map(ang => {
+                                                        const angRows = byAngkatan[ang];
+                                                        const summaryMatch = angkatanSummary.find(s => String(s.angkatan) === String(ang));
+                                                        const avgDisplay = summaryMatch?.rata_rata_angkatan;
+
+                                                        return (
+                                                            <div
+                                                                key={`${key}-ang-${ang}`}
+                                                                className="overflow-x-auto bg-white rounded-xl border-2 border-gray-200 shadow-sm"
+                                                            >
+                                                                <div className="flex flex-wrap items-center justify-between gap-2 px-6 py-3.5 bg-gradient-to-r from-emerald-50 to-green-50/60 border-b border-emerald-200">
+                                                                    <div className="flex items-center gap-2.5">
+                                                                        <span className="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-emerald-600 text-white text-xs font-bold">
+                                                                            <i className="fas fa-graduation-cap"></i>
+                                                                        </span>
+                                                                        <span className="text-base font-bold text-gray-900">
+                                                                            Angkatan {ang}
+                                                                        </span>
+                                                                        <span className="px-2.5 py-0.5 rounded-full text-xs font-medium bg-white text-emerald-700 border border-emerald-200">
+                                                                            {angRows.length} Mapel
+                                                                        </span>
+                                                                    </div>
+                                                                    {avgDisplay && (
+                                                                        <div className="text-xs sm:text-sm font-semibold text-emerald-800 bg-white px-3 py-1 rounded-lg border border-emerald-200">
+                                                                            Rata-rata Angkatan: <span className="font-bold text-emerald-600">{avgDisplay}</span>
+                                                                        </div>
+                                                                    )}
+                                                                </div>
+                                                                <table className="min-w-full">
+                                                                    <thead className="bg-gray-50">
+                                                                        <tr>
+                                                                            <th className="px-6 py-3 text-left text-xs font-semibold uppercase tracking-wider text-gray-600 border-b">Mata Pelajaran</th>
+                                                                            <th className="px-6 py-3 text-left text-xs font-semibold uppercase tracking-wider text-gray-600 border-b">Periode</th>
+                                                                            <th className="px-6 py-3 text-center text-xs font-semibold uppercase tracking-wider text-gray-600 border-b">Rata-rata</th>
+                                                                            <th className="px-6 py-3 text-center text-xs font-semibold uppercase tracking-wider text-gray-600 border-b">Jumlah Siswa</th>
+                                                                            <th className="px-6 py-3 text-center text-xs font-semibold uppercase tracking-wider text-gray-600 border-b">Terendah</th>
+                                                                            <th className="px-6 py-3 text-center text-xs font-semibold uppercase tracking-wider text-gray-600 border-b">Tertinggi</th>
+                                                                        </tr>
+                                                                    </thead>
+                                                                    <tbody className="divide-y divide-gray-100">
+                                                                        {angRows.map((item, idx) => (
+                                                                            <tr key={`${key}-${ang}-${idx}`} className="hover:bg-gray-50 transition-colors">
+                                                                                <td className="px-6 py-3.5 text-sm font-medium text-gray-900">{item.nama_mapel}</td>
+                                                                                <td className="px-6 py-3.5 text-sm text-gray-600">{item.tahun_ajaran} {item.semester}</td>
+                                                                                <td className="px-6 py-3.5 text-center text-sm font-bold text-green-600">{item.rata_rata_angkatan}</td>
+                                                                                <td className="px-6 py-3.5 text-center text-sm text-gray-700">{item.jumlah_siswa}</td>
+                                                                                <td className="px-6 py-3.5 text-center text-sm font-semibold text-red-600">{item.nilai_terendah || '-'}</td>
+                                                                                <td className="px-6 py-3.5 text-center text-sm font-semibold text-green-600">{item.nilai_tertinggi || '-'}</td>
+                                                                            </tr>
+                                                                        ))}
+                                                                    </tbody>
+                                                                </table>
+                                                            </div>
+                                                        );
+                                                    })}
+                                                </div>
+                                            </div>
+                                        );
+                                    }
+
                                     return (
                                         <div key={key} className="mb-4">
                                             <h4 className="font-semibold text-gray-800 mb-2">
-                                                Detail Per Mata Pelajaran — {groupInfo.tahun_ajaran} Semester {groupInfo.semester} ({groupData.length} Data)
+                                                Detail Per Mata Pelajaran — {groupInfo.tahun_ajaran} Semester {groupInfo.semester} ({groupData.length} Mapel)
                                             </h4>
                                             <div className="overflow-x-auto bg-white rounded-xl border-2 border-gray-200 shadow-sm">
                                                 <table className="min-w-full">
                                                     <thead className="bg-gradient-to-r from-gray-50 to-gray-100">
                                                         <tr>
-                                                            {selectedAngkatan === 'all' && (
-                                                                <th className="px-6 py-4 text-left text-sm font-semibold text-gray-700 border-b-2">Angkatan</th>
-                                                            )}
                                                             <th className="px-6 py-4 text-left text-sm font-semibold text-gray-700 border-b-2">Mata Pelajaran</th>
                                                             <th className="px-6 py-4 text-left text-sm font-semibold text-gray-700 border-b-2">Periode</th>
                                                             <th className="px-6 py-4 text-center text-sm font-semibold text-gray-700 border-b-2">Rata-rata Angkatan</th>
@@ -1182,9 +1255,6 @@ const AdminAnalytics = () => {
                                                     <tbody className="divide-y divide-gray-200">
                                                         {groupData.map((item, idx) => (
                                                             <tr key={`${key}-${idx}`} className="hover:bg-gray-50 transition-colors">
-                                                                {selectedAngkatan === 'all' && (
-                                                                    <td className="px-6 py-4 text-sm font-medium text-gray-900">Angkatan {item.angkatan}</td>
-                                                                )}
                                                                 <td className="px-6 py-4 text-sm text-gray-900">{item.nama_mapel}</td>
                                                                 <td className="px-6 py-4 text-sm text-gray-700">{item.tahun_ajaran} {item.semester}</td>
                                                                 <td className="px-6 py-4 text-center text-sm font-bold text-green-600">{item.rata_rata_angkatan}</td>
