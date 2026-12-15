@@ -161,20 +161,20 @@ function DashboardPage({ userRole, username, userId, onLogout, isSuperAdmin }) {
         fetchActiveTASemester();
     }, [userRole]);
 
-    // Tambahkan ikon ke item menu
+    // Tambahkan ikon & kategori ke item menu
     const adminMenuItems = [
-        { name: "Tahun Ajaran & Semester", key: "ta-semester", component: TASemester, icon: "fas fa-calendar" },
-        { name: "Manajemen Siswa", key: "manajemen-siswa", component: Student, icon: "fas fa-users" },
-        { name: "Manajemen Guru", key: "manajemen-guru", component: Teacher, icon: "fas fa-chalkboard-teacher" },
-        { name: "Manajemen Kelas", key: "manajemen-kelas", component: ClassManagement, icon: "fas fa-door-open" },
-        { name: "Manajemen Mata Pelajaran", key: "manajemen-mapel", component: Course, icon: "fas fa-book" },
+        { name: "Tahun Ajaran & Semester", key: "ta-semester", component: TASemester, icon: "fas fa-calendar", group: "Master Data" },
+        { name: "Manajemen Siswa", key: "manajemen-siswa", component: Student, icon: "fas fa-users", group: "Master Data" },
+        { name: "Manajemen Guru", key: "manajemen-guru", component: Teacher, icon: "fas fa-chalkboard-teacher", group: "Master Data" },
+        { name: "Manajemen Kelas", key: "manajemen-kelas", component: ClassManagement, icon: "fas fa-door-open", group: "Master Data" },
+        { name: "Manajemen Mata Pelajaran", key: "manajemen-mapel", component: Course, icon: "fas fa-book", group: "Master Data" },
         // { name: "Manajemen Tipe Nilai", key: "manajemen-tipe-nilai", component: GradeType, icon: "fas fa-star" }, // DISABLED - Fitur dihilangkan
-        { name: "Manajemen Capaian Pembelajaran", key: "manajemen-cp", component: CapaianPembelajaranManagement, icon: "fas fa-bullseye" },
-        { name: "Penugasan Siswa ke Kelas", key: "penugasan-siswa-kelas", component: StudentClassEnroll, icon: "fas fa-user-graduate" },
-        { name: "Penugasan Guru ke Mapel & Kelas", key: "penugasan-guru-mapel-kelas", component: TeacherClassEnroll, icon: "fas fa-tasks" },
-        { name: "Pindah Semester Kelas", key: "pindah-semester-kelas", component: ClassPromote, icon: "fas fa-level-up-alt" },
-        { name: "Analytics & Laporan", key: "analytics", component: AdminAnalytics, icon: "fas fa-chart-line" },
-        { name: "Pengaturan Sistem", key: "settings", component: Settings, icon: "fas fa-cog", superAdminOnly: true },
+        { name: "Manajemen Capaian Pembelajaran", key: "manajemen-cp", component: CapaianPembelajaranManagement, icon: "fas fa-bullseye", group: "Akademik & Penugasan" },
+        { name: "Penugasan Siswa ke Kelas", key: "penugasan-siswa-kelas", component: StudentClassEnroll, icon: "fas fa-user-graduate", group: "Akademik & Penugasan" },
+        { name: "Penugasan Guru ke Mapel & Kelas", key: "penugasan-guru-mapel-kelas", component: TeacherClassEnroll, icon: "fas fa-tasks", group: "Akademik & Penugasan" },
+        { name: "Pindah Semester Kelas", key: "pindah-semester-kelas", component: ClassPromote, icon: "fas fa-level-up-alt", group: "Akademik & Penugasan" },
+        { name: "Analytics & Laporan", key: "analytics", component: AdminAnalytics, icon: "fas fa-chart-line", group: "Analitik & Sistem" },
+        { name: "Pengaturan Sistem", key: "settings", component: Settings, icon: "fas fa-cog", group: "Analitik & Sistem", superAdminOnly: true },
     ];
 
     const guruMenuItems = [
@@ -249,60 +249,61 @@ function DashboardPage({ userRole, username, userId, onLogout, isSuperAdmin }) {
         ['analytics', 'manajemen-cp', 'penugasan-siswa-kelas', 'penugasan-guru-mapel-kelas'].includes(item.key)
     );
     const menuItems = userRole === 'admin' ? adminVisibleItems : userRole === 'guru' ? guruMenuItems : siswaMenuItems;
+    const activeItemObj = menuItems.find(item => item.key === activeMenuItem) || menuItems[0] || null;
+
+    const handleSidebarToggle = () => {
+        if (isMobile) {
+            setSidebarOpen(prev => !prev);
+        } else {
+            setSidebarCollapsed(prev => !prev);
+        }
+    };
+
+    const isSidebarExpanded = isMobile ? isSidebarOpen : !isSidebarCollapsed;
+
+    // Group menu items by category if present (Admin)
+    const groupedMenuSections = (() => {
+        const hasGroups = menuItems.some(item => item.group);
+        if (!hasGroups) return [{ label: null, items: menuItems }];
+        const order = [];
+        const map = {};
+        menuItems.forEach(item => {
+            const g = item.group || 'Lainnya';
+            if (!map[g]) {
+                map[g] = [];
+                order.push(g);
+            }
+            map[g].push(item);
+        });
+        return order.map(label => ({ label, items: map[label] }));
+    })();
 
     return (
         <div className="dashboard-container">
-            <button 
-                id="mobileMenuBtn" 
-                className={`mobile-menu-btn ${isSidebarOpen ? 'active' : ''}`} 
-                onClick={() => {
-                    console.log('🍔 Burger clicked! Current:', isSidebarOpen, '-> Next:', !isSidebarOpen);
-                    setSidebarOpen(!isSidebarOpen);
-                }}
-                type="button"
-            >
-                <i className="fas fa-bars"></i>
-            </button>
-            
-            {/* Mobile logout button - top right */}
-            {isMobile && (
-                <button 
-                    className="mobile-logout-btn"
-                    onClick={onLogout}
-                    type="button"
-                    title="Keluar"
-                >
-                    <i className="fas fa-sign-out-alt"></i>
-                </button>
-            )}
-
             {/* Overlay untuk menutup sidebar - aktif di mode mobile */}
             {isMobile && isSidebarOpen && (
                 <div 
                     className="sidebar-overlay active" 
-                    onClick={() => {
-                        setSidebarOpen(false);
-                    }}
+                    onClick={() => setSidebarOpen(false)}
                 ></div>
             )}
 
-
-            <div className={`app-sidebar ${isSidebarOpen ? 'open' : ''} ${isSidebarCollapsed ? 'collapsed' : ''}`}
+            <div className={`app-sidebar ${isSidebarOpen ? 'open' : ''} ${!isMobile && isSidebarCollapsed ? 'collapsed' : ''}`}
                  data-sidebar-open={isSidebarOpen ? 'true' : 'false'}
                  style={isMobile ? { 
                      transform: isSidebarOpen ? 'translateX(0)' : 'translateX(-100%)',
-                     transition: 'transform 0.3s ease'
+                     transition: 'transform 0.25s cubic-bezier(0.4, 0, 0.2, 1)'
                  } : {}}>
                 <div className="sidebar-header">
                     <div 
-                        className={`school-logo ${isSidebarCollapsed ? 'clickable' : ''}`}
-                        onClick={isSidebarCollapsed ? () => setSidebarCollapsed(false) : undefined}
-                        title={isSidebarCollapsed ? "Expand sidebar" : ""}
+                        className={`school-logo ${!isMobile && isSidebarCollapsed ? 'clickable' : ''}`}
+                        onClick={!isMobile && isSidebarCollapsed ? () => setSidebarCollapsed(false) : undefined}
+                        title={!isMobile && isSidebarCollapsed ? "Buka sidebar" : ""}
                     >
                         {settingsLoading ? (
                             <div
                                 className="logo-image animate-pulse"
-                                style={{ width: isSidebarCollapsed ? 40 : 96, height: isSidebarCollapsed ? 40 : 64 }}
+                                style={{ width: !isMobile && isSidebarCollapsed ? 38 : 96, height: !isMobile && isSidebarCollapsed ? 38 : 56 }}
                                 aria-label="Memuat logo..."
                             />
                         ) : (
@@ -331,119 +332,155 @@ function DashboardPage({ userRole, username, userId, onLogout, isSuperAdmin }) {
                             </>
                         )}
                     </div>
-                    {/* Desktop collapse button - only shown when not collapsed and not mobile */}
-                    {!isSidebarCollapsed && !isMobile && (
-                        <button 
-                            className="desktop-collapse-btn"
-                            onClick={() => setSidebarCollapsed(true)}
-                            title="Collapse sidebar"
+                    {(!isSidebarCollapsed || isMobile) && (
+                        <p className="sidebar-brand-title truncate">
+                            {settings?.school_name || 'Sekolah Binekas'}
+                        </p>
+                    )}
+                    {/* Mobile close button inside drawer */}
+                    {isMobile && isSidebarOpen && (
+                        <button
+                            type="button"
+                            className="sidebar-mobile-close-btn"
+                            onClick={() => setSidebarOpen(false)}
+                            aria-label="Tutup menu"
+                            title="Tutup menu"
                         >
-                            <i className="fas fa-chevron-left"></i>
+                            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                                <line x1="18" y1="6" x2="6" y2="18" />
+                                <line x1="6" y1="6" x2="18" y2="18" />
+                            </svg>
                         </button>
                     )}
-
-                    {/* removed in-header expand button; a fixed expand button is rendered outside the sidebar */}
                 </div>
+
                 <div className="sidebar-content">
-                    <div className="user-info">
-                        <div className="flex items-center justify-between mb-2">
-                            <span className="font-medium truncate">{username}</span>
-                            <span className="role-badge">
-                                {userRole}
-                            </span>
-                        </div>
-                    </div>
-                    <div className="active-ta">
-                        {loadingTAS ? (
-                            <div className="flex items-center">
-                                <span className="loading-spinner"></span> 
-                                <span className="ml-2">Memuat...</span>
+                    <nav className="flex-grow" aria-label="Navigasi utama">
+                        {groupedMenuSections.map((section, sIdx) => (
+                            <div key={section.label || `sec-${sIdx}`} className={sIdx > 0 ? 'mt-4' : ''}>
+                                {section.label && (
+                                    <div className="sidebar-group-label">
+                                        {section.label}
+                                    </div>
+                                )}
+                                {section.items.map(item => (
+                                    <button
+                                        key={item.key}
+                                        type="button"
+                                        className={`app-nav-button ${activeMenuItem === item.key ? 'active' : ''}`}
+                                        onClick={() => handleMenuClick(item.key)}
+                                        title={item.name}
+                                        aria-current={activeMenuItem === item.key ? 'page' : undefined}
+                                    >
+                                        <i className={item.icon} aria-hidden="true"></i>
+                                        <span>{item.name}</span>
+                                    </button>
+                                ))}
                             </div>
-                        ) : errorTAS ? (
-                            <div className="flex items-center">
-                                <i className="fas fa-exclamation-triangle mr-2 text-red-400"></i> 
-                                <span>Error</span>
-                            </div>
-                        ) : (
-                            <div className="flex items-center">
-                                <i className="fas fa-calendar-alt mr-2"></i>
-                                <span>{activeTASemester ? `${activeTASemester.tahun_ajaran} ${activeTASemester.semester}` : 'TA Belum Aktif'}</span>
-                            </div>
-                        )}
-                    </div>
-                    <nav className="mt-4 flex-grow">
-                        {menuItems.map(item => (
-                            <button
-                                key={item.key}
-                                className={`app-nav-button ${activeMenuItem === item.key ? 'active' : ''}`}
-                                onClick={() => handleMenuClick(item.key)}
-                            >
-                                <i className={item.icon}></i>
-                                <span>{item.name}</span>
-                            </button>
                         ))}
                     </nav>
                 </div>
-                <button onClick={onLogout} className="logout-btn">
-                    <i className="fas fa-sign-out-alt"></i>
-                    <span>Keluar</span>
-                </button>
-            
+
+                {isMobile && (
+                    <button type="button" onClick={onLogout} className="logout-btn">
+                        <i className="fas fa-sign-out-alt" aria-hidden="true"></i>
+                        <span>Keluar</span>
+                    </button>
+                )}
             </div>
 
-            {/* Fixed expand button for desktop when sidebar is collapsed (always visible) */}
-            {isSidebarCollapsed && !isMobile && (
-                <button
-                    className="desktop-expand-fixed"
-                    onClick={() => setSidebarCollapsed(false)}
-                    aria-label="Expand sidebar"
-                >
-                    <i className="fas fa-bars"></i>
-                </button>
-            )}
-
-            {/* PERBARUI: Main content area dengan class conditional */}
-            <div className={`main-content-area ${isSidebarCollapsed ? 'sidebar-collapsed' : ''}`}>
+            {/* Main content area */}
+            <div className={`main-content-area ${!isMobile && isSidebarCollapsed ? 'sidebar-collapsed' : ''}`}>
                 <AnnouncementBanner variant="dashboard" />
-                <div className="dashboard-header">
-                    <div className="flex justify-between items-center">
-                        <div>
-                            <h1 className="text-3xl font-bold text-gray-800 mb-2 flex items-center gap-3">
-                                <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-indigo-500 to-purple-600 flex items-center justify-center">
-                                    <i className={`fas ${userRole === 'admin' ? 'fa-shield-alt' : userRole === 'guru' ? 'fa-chalkboard-teacher' : 'fa-user-graduate'} text-white`}></i>
+                <header className="dashboard-header">
+                    <div className="flex items-center justify-between gap-3">
+                        {/* Left: Integrated Sidebar Toggle + Active Module Title */}
+                        <div className="flex items-center gap-3 min-w-0">
+                            <button
+                                id="sidebarToggleBtn"
+                                type="button"
+                                onClick={handleSidebarToggle}
+                                className="sidebar-toggle-btn"
+                                aria-label={isSidebarExpanded ? 'Ciutkan sidebar' : 'Buka sidebar'}
+                                aria-expanded={isSidebarExpanded}
+                                title={isSidebarExpanded ? 'Ciutkan sidebar' : 'Buka sidebar'}
+                            >
+                                {isMobile ? (
+                                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                                        <line x1="3" y1="6" x2="21" y2="6" />
+                                        <line x1="3" y1="12" x2="21" y2="12" />
+                                        <line x1="3" y1="18" x2="21" y2="18" />
+                                    </svg>
+                                ) : (
+                                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                                        <rect x="3" y="4" width="18" height="16" rx="2.5" />
+                                        <line x1="9" y1="4" x2="9" y2="20" />
+                                        {isSidebarCollapsed ? (
+                                            <polyline points="13 9.5 16 12 13 14.5" />
+                                        ) : (
+                                            <polyline points="15 9.5 12 12 15 14.5" />
+                                        )}
+                                    </svg>
+                                )}
+                            </button>
+
+                            <div className="min-w-0">
+                                <div className="flex items-center gap-2">
+                                    <h1 className="text-base sm:text-lg font-bold text-slate-800 truncate m-0 leading-tight">
+                                        {activeItemObj?.name || `Dasbor ${userRole.charAt(0).toUpperCase() + userRole.slice(1)}`}
+                                    </h1>
+                                    <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded-md text-xs font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200/80 capitalize flex-shrink-0">
+                                        {userRole}
+                                    </span>
                                 </div>
-                                Dasbor {userRole.charAt(0).toUpperCase() + userRole.slice(1)}
-                            </h1>
-                            <p className="text-gray-600 flex items-center gap-2">
-                                <i className="fas fa-calendar-alt text-indigo-600"></i>
-                                <span className="font-medium">
-                                    {activeTASemester 
-                                        ? `${activeTASemester.tahun_ajaran} - Semester ${activeTASemester.semester}` 
-                                        : 'Tahun Ajaran Belum Aktif'}
-                                </span>
-                            </p>
+                                <p className="text-xs text-slate-500 truncate sm:hidden m-0 mt-0.5">
+                                    {activeTASemester
+                                        ? `${activeTASemester.tahun_ajaran} · Sem ${activeTASemester.semester}`
+                                        : 'TA Belum Aktif'}
+                                </p>
+                            </div>
                         </div>
-                        <div className="flex items-center gap-4">
-                            <div className="hidden md:flex items-center gap-3 bg-white/80 backdrop-blur-sm px-4 py-3 rounded-xl shadow-md border border-gray-100">
-                                <div className="w-10 h-10 rounded-full bg-gradient-to-br from-indigo-500 to-purple-600 flex items-center justify-center text-white font-bold text-lg shadow-lg">
+
+                        {/* Right: Active TA Pill + Compact User Chip + Logout */}
+                        <div className="flex items-center gap-2 sm:gap-3 flex-shrink-0">
+                            <div className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-gradient-to-r from-indigo-50 to-purple-50 text-indigo-700 border border-indigo-200/80 text-xs font-semibold">
+                                <i className="fas fa-calendar-alt text-indigo-500" aria-hidden="true"></i>
+                                {loadingTAS ? (
+                                    <span>Memuat TA...</span>
+                                ) : errorTAS ? (
+                                    <span className="text-red-600">TA Error</span>
+                                ) : (
+                                    <span>
+                                        {activeTASemester
+                                            ? `${activeTASemester.tahun_ajaran} · ${activeTASemester.semester}`
+                                            : 'TA Belum Aktif'}
+                                    </span>
+                                )}
+                            </div>
+
+                            <div className="hidden md:flex items-center gap-2.5 pl-1.5 pr-3 py-1 rounded-xl bg-slate-50 border border-slate-200/80">
+                                <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-indigo-500 to-purple-600 flex items-center justify-center text-white font-bold text-sm shadow-sm">
                                     {username.charAt(0).toUpperCase()}
                                 </div>
-                                <div>
-                                    <p className="font-semibold text-gray-800">{username}</p>
-                                    <p className="text-xs text-gray-500 capitalize">{userRole}</p>
+                                <div className="leading-tight">
+                                    <p className="text-xs font-semibold text-slate-800 max-w-[130px] truncate m-0">{username}</p>
+                                    <p className="text-[11px] text-slate-500 capitalize m-0">{userRole}</p>
                                 </div>
                             </div>
+
                             <button
+                                type="button"
                                 onClick={onLogout}
-                                className="hidden md:flex items-center gap-2 px-4 py-2 bg-red-50 text-red-600 hover:bg-red-100 rounded-lg transition-all duration-200 font-medium border border-red-200"
+                                className="inline-flex items-center gap-1.5 px-3 py-2 bg-red-50 text-red-600 hover:bg-red-100 rounded-xl transition-colors text-xs sm:text-sm font-semibold border border-red-200/80 cursor-pointer"
                                 title="Keluar"
+                                aria-label="Keluar"
                             >
-                                <i className="fas fa-sign-out-alt"></i>
-                                <span>Keluar</span>
+                                <i className="fas fa-sign-out-alt" aria-hidden="true"></i>
+                                <span className="hidden sm:inline">Keluar</span>
                             </button>
                         </div>
                     </div>
-                </div>
+                </header>
 
                 <div className="feature-container">
                     {renderContentComponent()}

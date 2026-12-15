@@ -11,23 +11,23 @@ const FormSection = ({
   variant = 'default' // 'default', 'success', 'info', 'warning'
 }) => {
   const variantClasses = {
-    default: 'from-gray-50 to-slate-50 border-gray-200',
-    success: 'from-green-50 to-emerald-50 border-green-200',
-    info: 'from-blue-50 to-indigo-50 border-blue-200',
-    warning: 'from-yellow-50 to-amber-50 border-yellow-200',
+    default: 'bg-slate-50/70 border-slate-200/90 border-l-slate-400',
+    success: 'bg-emerald-50/45 border-emerald-200/80 border-l-emerald-500',
+    info: 'bg-indigo-50/45 border-indigo-200/80 border-l-indigo-500',
+    warning: 'bg-amber-50/45 border-amber-200/80 border-l-amber-500',
   };
 
   const iconColors = {
-    default: 'text-gray-600',
-    success: 'text-green-600',
-    info: 'text-blue-600',
-    warning: 'text-yellow-600',
+    default: 'text-slate-600',
+    success: 'text-emerald-600',
+    info: 'text-indigo-600',
+    warning: 'text-amber-600',
   };
 
   return (
-    <div className={`mb-8 bg-gradient-to-r ${variantClasses[variant]} p-6 rounded-xl border-2 shadow-sm`}>
-      <h2 className="text-xl font-semibold text-gray-800 mb-5 flex items-center">
-        <i className={`fas fa-${icon} mr-2 ${iconColors[variant]}`}></i>
+    <div className={`mb-6 ${variantClasses[variant] || variantClasses.default} p-5 sm:p-6 rounded-xl border border-l-4 shadow-sm`}>
+      <h2 className="text-lg font-semibold text-slate-800 mb-4 flex items-center">
+        <i className={`fas fa-${icon} mr-2.5 ${iconColors[variant] || iconColors.default}`}></i>
         {title}
       </h2>
       {children}
