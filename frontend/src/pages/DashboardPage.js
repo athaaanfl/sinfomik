@@ -213,7 +213,17 @@ function DashboardPage({ userRole, username, userId, onLogout, isSuperAdmin }) {
         if (isMobile) {
             setSidebarOpen(false);
         }
-    };    const renderContentComponent = () => {
+    };
+
+    // Close mobile drawer on Escape key
+    useEffect(() => {
+        if (!isMobile || !isSidebarOpen) return;
+        const onKeyDown = (e) => {
+            if (e.key === 'Escape') setSidebarOpen(false);
+        };
+        window.addEventListener('keydown', onKeyDown);
+        return () => window.removeEventListener('keydown', onKeyDown);
+    }, [isMobile, isSidebarOpen]);    const renderContentComponent = () => {
         // Determine visible items for the current user (same logic as sidebar)
         // ✅ Admin non-superadmin dapat akses: analytics, CP, penugasan siswa & guru ke kelas
         const visibleItems = userRole === 'admin' ? (isSuperAdmin ? adminMenuItems : adminMenuItems.filter(item => 
